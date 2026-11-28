@@ -1,0 +1,24 @@
+repos
+
+# Terraform
+**/.terraform/
+*.tfstate
+*.tfstate.*
+*.tfplan
+
+# Python
+.venv/
+__pycache__/
+.pytest_cache/
+
+.DS_Store
+
+# Lockfiles are part of the build (a global ignore rule would hide this one)
+!uv.lock
+
+# Node
+node_modules/
+.next/
+next-env.d.ts
+*.tsbuildinfo
+!package-lock.json

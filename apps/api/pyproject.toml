@@ -1,0 +1,41 @@
+[project]
+name = "aperture-social-api"
+version = "0.1.0"
+description = "Aperture Social API and worker (FastAPI on Cloud Run, behind IAP)"
+requires-python = ">=3.12,<3.13"
+dependencies = [
+    "alembic==1.20.0",
+    "asyncpg==0.32.0",
+    "cloud-sql-python-connector[asyncpg]==1.24.0",
+    "cryptography==50.0.2",
+    "fastapi==0.162.5",
+    "google-auth[requests]==2.62.1",
+    "google-cloud-kms==3.18.0",
+    "google-cloud-storage==3.17.1",
+    "google-cloud-tasks==2.26.0",
+    "httpx==0.28.1",
+    "mcp==2.3.0",
+    "segno==1.6.6",
+    "sqlalchemy[asyncio]==2.1.8",
+    "uvicorn==0.54.0",
+]
+
+[build-system]
+requires = ["uv_build>=0.11.1,<0.12.0"]
+build-backend = "uv_build"
+
+[dependency-groups]
+dev = [
+    "httpx==0.28.1",
+    "pytest==8.3.3",
+]
+
+# The lockfile names PyPI so anyone can build. Stated here so a machine whose
+# own uv settings point at a private index does not rewrite the lockfile.
+[[tool.uv.index]]
+name = "pypi"
+url = "https://pypi.org/simple"
+default = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
