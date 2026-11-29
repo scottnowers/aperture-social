@@ -20,7 +20,7 @@ from sqlalchemy.orm import selectinload
 
 from . import appsecrets, crypto, db, media
 from .config import Settings
-from .models import Account, Activity, Campaign, Media, PlanItem, Post, PostTarget
+from .models import Account, Activity, Ask, Campaign, Media, PlanItem, Post, PostTarget
 from .platforms import ADAPTERS, net
 from .platforms.base import (
     AccountContext,
@@ -284,7 +284,7 @@ async def _record(
 def note(s: AsyncSession, subject, action: str, summary: str, *, actor=None) -> None:
     """Add a line to the activity log. `actor` is the person (a User), or None
     when the app acted by itself."""
-    kind = {Campaign: "campaign", PlanItem: "item", Post: "post"}[type(subject)]
+    kind = {Campaign: "campaign", PlanItem: "item", Post: "post", Ask: "ask"}[type(subject)]
     s.add(
         Activity(
             workspace_id=subject.workspace_id,

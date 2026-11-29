@@ -685,18 +685,27 @@ def _manual_identity(body: ManualAccount) -> tuple[str, str, str]:
         if not re.fullmatch(r"[^\W_][\w .,&'’/()-]{0,99}", name):
             raise HTTPException(400, "Give it a plain name, like Flyers or Campus noticeboards")
         return "", f"manual:{name.lower()}", name
-    name = body.handle.strip().removeprefix("u/").removeprefix("/u/").lstrip("@").strip("/")
+    service_url, name, handle = network_identity(body.platform, hosts, body.handle, body.instance)
+    return service_url, f"manual:{name.lower()}", handle
+
+
+def network_identity(
+    platform: str, hosts: tuple[str, ...], handle: str, instance: str = ""
+) -> tuple[str, str, str]:
+    """(service_url, name, handle) for an account named as it appears in its
+    address. `hosts` empty: the network is many servers, and one must be given."""
+    name = handle.strip().removeprefix("u/").removeprefix("/u/").lstrip("@").strip("/")
     name, _, on = name.partition("@")  # @name@server names its server too
     if not re.fullmatch(r"[A-Za-z0-9._-]{1,100}", name):
         raise HTTPException(400, "Give the account's name as it appears in its address")
     if hosts:
-        handle = f"u/{name}" if body.platform == "reddit" else f"@{name}"
-        return f"https://{hosts[0]}", f"manual:{name.lower()}", handle
-    server = (body.instance or on).strip().lower()
+        return f"https://{hosts[0]}", name, f"u/{name}" if platform == "reddit" else f"@{name}"
+    server = (instance or on).strip().lower()
     server = server.removeprefix("https://").removeprefix("http://").strip("/")
     if not _HOSTNAME.fullmatch(server):
-        raise HTTPException(400, "Give the server the account is on, like mobilizon.fr")
-    return f"https://{server}", f"manual:{name.lower()}", f"@{name}@{server}"
+        example = "mobilizon.fr" if platform == "mobilizon" else "mastodon.social"
+        raise HTTPException(400, f"Give the server the account is on, like {example}")
+    return f"https://{server}", name, f"@{name}@{server}"
 
 
 @router.post("/api/accounts/manual", dependencies=[Depends(from_this_app)])

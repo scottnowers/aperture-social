@@ -7,15 +7,17 @@ import {
   composeLink,
   networkName,
   timeOf,
+  type Ask,
   type Comment,
   type Item,
   type Post,
   type Target,
 } from '@/lib/api';
+import { AskRow } from './Asks';
 import { ItemDialog, type ItemSeed } from './ItemDialog';
 import { Badge, CampaignTag, Net, useApp } from './Shell';
 
-type List = { posts: Post[]; mentions: Comment[] };
+type List = { posts: Post[]; mentions: Comment[]; asks: Ask[] };
 
 const due = (iso: string | null): string =>
   iso
@@ -69,6 +71,8 @@ export function Todo({ campaignId }: { campaignId?: string }) {
   const everyone = who === 'all';
   const posts = list?.posts || [];
   const mentions = list?.mentions || [];
+  // On a campaign's page its asks have a card of their own, just below.
+  const asks = campaignId ? [] : list?.asks || [];
   const whose = everyone ? 'the team' : !who || who === me?.id ? 'you' : people.find((p) => p.id === who)?.name;
 
   return (
@@ -99,7 +103,7 @@ export function Todo({ campaignId }: { campaignId?: string }) {
         </button>
       </div>
 
-      {list && !posts.length && <p className="empty">&gt; nothing waiting on {whose}.</p>}
+      {list && !posts.length && !asks.length && <p className="empty">&gt; {campaignId ? 'no posts' : 'nothing'} waiting on {whose}.</p>}
       {posts.map((p) => {
         const s = step(p);
         return (
@@ -173,6 +177,11 @@ export function Todo({ campaignId }: { campaignId?: string }) {
         );
       })}
 
+      {asks.length > 0 && <div className="label">Partners to ask or hear back from</div>}
+      {asks.map((a) => (
+        <AskRow key={a.id} ask={a} reload={reload} showOwner={everyone} />
+      ))}
+
       {mentions.length > 0 && <div className="label">Mentions</div>}
       {mentions.map((c) => (
         <div className="comment" key={c.id}>
@@ -184,7 +193,8 @@ export function Todo({ campaignId }: { campaignId?: string }) {
       ))}
       <p className="hint">
         A post moves through here: planned, written, marked ready, then (for a network you post to
-        yourself) posted by hand, and looked at once it is out. Scheduling is done from Publish.
+        yourself) posted by hand, and looked at once it is out. Scheduling is done from Publish. A
+        partner you are asking stays here until the link to what they posted is recorded.
       </p>
       <ItemDialog open={open} onClose={() => setOpen(null)} onSaved={reload} />
     </section>

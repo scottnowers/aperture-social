@@ -4,7 +4,7 @@ What Aperture Social is built to be, the choices behind it, and what each networ
 
 ## What it is
 
-A planner and publisher for a small team's social media: campaigns, a shared calendar, posts that move from planned to written to sent to reviewed, measured links, and a connection for Claude. Each organisation installs its own copy into its own Google Cloud project with Terraform. There is no vendor service behind it.
+A planner and publisher for a small team's social media: campaigns, a shared calendar, posts that move from planned to written to sent to reviewed, partners asked to pass them on, measured links, and a connection for Claude. Each organisation installs its own copy into its own Google Cloud project with Terraform. There is no vendor service behind it.
 
 ## Decisions
 
@@ -24,7 +24,9 @@ A planner and publisher for a small team's social media: campaigns, a shared cal
 
 **Media is private.** Instagram and Facebook fetch media from a URL, so the private bucket serves it through short-lived signed URLs.
 
-**Work is content only.** The plan holds posts and dated events, not general tasks. A post is planned, written, sent and reviewed.
+**Work is content only.** The plan holds posts, dated events and asks of partners, not general tasks. A post is planned, written, sent and reviewed.
+
+**Partners are tracked, not contacted.** A partner is another organisation or person asked to pass a campaign on: a repost, a quote post, a shoutout. The app keeps their name, a note and their channels, what was asked in each campaign, and who on the team is asking. It sends nothing to a partner and keeps no contact details; the team messages them on their own channel. An ask is done only when the link to what the partner posted is recorded, and that link must be on a known network or on a server the partner has a channel on. A measured link made for an ask carries the partner's tag, so the visitors each partner sends can be told apart.
 
 **Numbers are to be read by the app, not typed in.** Bluesky and Mastodon expose counts only, and X drops private metrics after 30 days, so the app will snapshot results on a schedule and keep its own history. This is not built yet.
 

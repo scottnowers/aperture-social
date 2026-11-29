@@ -40,5 +40,6 @@ Call the `guide` tool first. It says who you act as, what you may and may not do
 - A schema change is a new migration in `apps/api/src/aperture_social_api/migrations/versions/`; never edit one that has shipped.
 - A module change must leave an existing install's plan empty unless the change says otherwise, and new variables need defaults that keep today's behaviour.
 - Every data store uses a customer-managed key; `scripts/check-cmek.sh` enforces it.
-- The plan holds posts and dated events only. Do not add general task features.
+- The plan holds posts, dated events and asks of partners only. Do not add general task features.
+- No contact details of outside people are stored: a partner is a name, a note and their channels.
 - Names a network or the public can see stay plain.

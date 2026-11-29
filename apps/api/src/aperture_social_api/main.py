@@ -12,7 +12,7 @@ from urllib.parse import urlsplit
 from fastapi import FastAPI
 from pydantic import BaseModel
 
-from . import __version__, api, db, links, planning, publishing
+from . import __version__, api, db, links, partners, planning, publishing
 from .agents import oauth
 from .config import Settings, get_settings
 
@@ -64,6 +64,7 @@ def create_app(settings: Settings | None = None) -> FastAPI:
         app.include_router(planning.router)
         app.include_router(oauth.signed_in)
         app.include_router(links.signed_in)
+        app.include_router(partners.router)
     return app
 
 

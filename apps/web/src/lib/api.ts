@@ -47,6 +47,8 @@ export type ShortLink = {
   channel: string;
   /** The one post it was made for, if any. */
   post_id: string | null;
+  /** The ask of a partner it was made for, if any: its visits count as theirs. */
+  ask_id: string | null;
   campaign: { id: string; name: string; color: string } | null;
   archived: boolean;
   created_at: string;
@@ -151,6 +153,57 @@ export type Counts = {
   items_done: number;
   posts_planned: number;
   posts_published: number;
+  /** Asks of partners not yet answered or done. */
+  asks_open: number;
+  /** Links recorded to what partners posted. */
+  partner_posts: number;
+};
+
+export type PartnerChannel = { id: string; platform: string; handle: string; service_url: string };
+
+/** Someone outside the team who is asked to pass a campaign on. */
+export type Partner = {
+  id: string;
+  name: string;
+  /** The tag their measured links carry. Never changes. */
+  slug: string;
+  notes: string;
+  archived: boolean;
+  channels: PartnerChannel[];
+  counts?: { asks_open: number; asks_done: number; posts: number };
+};
+
+/** What a partner posted: the link to it on their channel. */
+export type Engagement = { id: string; platform: string; url: string; handle: string; created_at: string };
+
+/** Something asked of a partner in a campaign. Done once a link to their post is recorded. */
+export type Ask = {
+  id: string;
+  kind: string;
+  note: string;
+  status: 'to_ask' | 'asked' | 'agreed' | 'done' | 'declined';
+  due_on: string | null;
+  campaign: Tag;
+  partner: Partner;
+  /** The post of ours it is about, if it is about one. */
+  post: { id: string; text: string; status: string } | null;
+  owner: Person | null;
+  engagements: Engagement[];
+  /** Measured links made for this partner in this campaign. */
+  links: ShortLink[];
+  asked_at: string | null;
+  done_at: string | null;
+  created_at: string;
+};
+
+export type PartnerDetail = Partner & { asks: Ask[] };
+
+export const ASK_KINDS: Record<string, string> = {
+  repost: 'Repost',
+  quote: 'Quote post',
+  shoutout: 'Shoutout',
+  own_post: 'Their own post',
+  other: 'Something else',
 };
 
 export type Campaign = Tag & {
@@ -225,6 +278,25 @@ export const NETWORKS: Record<string, { name: string; mark: string }> = {
   inperson: { name: 'In person', mark: 'IRL' },
 };
 export const networkName = (platform: string): string => NETWORKS[platform]?.name || platform;
+
+/** The networks a partner can have a channel on: everything that is online. */
+export const PARTNER_NETWORKS = Object.keys(NETWORKS).filter((n) => n !== 'inperson');
+/** Networks that are many servers, so a channel names its own. */
+export const MANY_SERVERS = ['mastodon', 'mobilizon'];
+
+/** A channel's own page on its network: where the team messages a partner. */
+export function profileLink(platform: string, handle: string, serviceUrl: string): string {
+  const name = encodeURIComponent(handle.replace(/^(@|u\/)/, '').split('@')[0]);
+  if (MANY_SERVERS.includes(platform))
+    return serviceUrl.startsWith('https://') ? `${serviceUrl}/@${name}` : '#';
+  if (platform === 'bluesky') return `https://bsky.app/profile/${name}`;
+  if (platform === 'x') return `https://x.com/${name}`;
+  if (platform === 'instagram') return `https://www.instagram.com/${name}`;
+  if (platform === 'tiktok') return `https://www.tiktok.com/@${name}`;
+  if (platform === 'youtube') return `https://www.youtube.com/@${name}`;
+  if (platform === 'reddit') return `https://www.reddit.com/user/${name}`;
+  return `https://www.facebook.com/${name}`;
+}
 
 /** Where a person posts by hand. Only X takes the words in the link. */
 export function composeLink(platform: string, text: string, serviceUrl = ''): string {

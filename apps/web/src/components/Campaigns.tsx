@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { useEffect, useState } from 'react';
 import { call, type Campaign, type Post } from '@/lib/api';
+import { Asks } from './Asks';
 import { Links } from './Links';
 import { Todo } from './Todo';
 import { Comments } from './ItemDialog';
@@ -125,6 +126,8 @@ export function CampaignPage({ initial }: { initial: Campaign }) {
   const [name, setName] = useState(initial.name);
   const [brief, setBrief] = useState(initial.brief);
   const [posts, setPosts] = useState<Post[]>([]);
+  // Counted up when a link is made for a partner, so the list of links is read again.
+  const [linksMade, setLinksMade] = useState(0);
 
   useEffect(() => {
     call<Post[]>('GET', `/api/posts?campaign_id=${initial.id}`).then(setPosts).catch(() => {});
@@ -217,6 +220,9 @@ export function CampaignPage({ initial }: { initial: Campaign }) {
               <b>{counts.posts_planned}</b>posts planned
             </div>
             <div>
+              <b>{counts.partner_posts}</b>partner posts
+            </div>
+            <div>
               <b>{c.slug}</b>tag on measured links
             </div>
           </div>
@@ -245,7 +251,9 @@ export function CampaignPage({ initial }: { initial: Campaign }) {
 
       <Todo campaignId={c.id} />
 
-      <Links campaignId={c.id} />
+      <Asks campaignId={c.id} onLink={() => setLinksMade((n) => n + 1)} />
+
+      <Links key={linksMade} campaignId={c.id} />
 
       <section className="card">
         <div className="bar">

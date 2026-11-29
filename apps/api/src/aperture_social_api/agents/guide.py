@@ -61,6 +61,40 @@ def step_of(post: dict) -> str:
     return status  # failed | archived
 
 
+ASK_STEPS = {
+    "to_ask": "Nobody has contacted the partner yet. A person does, on the partner's own "
+    "channel; then `update_ask` with status `asked`.",
+    "asked": "The partner has been contacted. When they answer, `update_ask` with status "
+    "`agreed` or `declined`.",
+    "agreed": "They said yes. Once they have posted, record the link with `record_engagement`.",
+    "done": "A link to what they posted is recorded. More links can be added if they "
+    "posted on several networks.",
+    "declined": "They said no. Kept for the record.",
+}
+
+
+def ask_actions(ask: dict) -> list[dict]:
+    """The tools that apply to an ask of a partner now."""
+
+    def can(tool: str, note: str) -> dict:
+        return {"tool": tool, "allowed": True, "note": note}
+
+    record = can("record_engagement", "Once they have posted, give the https link to their post.")
+    return {
+        "to_ask": [
+            can(
+                "update_ask",
+                "status=asked, but only once a person has really contacted them. You cannot "
+                "contact a partner yourself.",
+            )
+        ],
+        "asked": [can("update_ask", "status=agreed or status=declined, as they answered."), record],
+        "agreed": [record],
+        "done": [can("record_engagement", "Only if they posted somewhere else as well.")],
+        "declined": [can("update_ask", "status=to_ask if it is worth asking again.")],
+    }.get(ask["status"], [])
+
+
 NOT_ALLOWED = (
     "This connection may not schedule. A person schedules from the Publish page, or its "
     "person switches on “may schedule” for it on the Claude connections page."
@@ -122,8 +156,9 @@ def guide(settings: Settings, user: User, me: dict, accounts: list[dict], voice:
     return {
         "what_this_is": (
             "A team's plan for the content of a social media campaign: campaigns, the posts "
-            "in them, and dated events. The only work here is content: plan a post, write it, "
-            "send it, review it. It is not a general task list."
+            "in them, dated events, and the partners asked to pass that content on. The only "
+            "work here is content: plan a post, write it, send it, review it, and ask partners "
+            "to share it. It is not a general task list."
         ),
         "you_act_as": {
             **me,
@@ -136,6 +171,8 @@ def guide(settings: Settings, user: User, me: dict, accounts: list[dict], voice:
             "create and edit campaigns and dated events",
             "plan posts, write and edit drafts, mark them ready, comment",
             "record the link of a post that was made by hand, and mark a post reviewed",
+            "keep the list of partners, add asks of partners to a campaign, move an ask on "
+            "as a person reports it, and record the link to what a partner posted",
             *(
                 ["make measured short links (`create_link`) and read how often each is followed"]
                 if settings.links_url
@@ -148,7 +185,9 @@ def guide(settings: Settings, user: User, me: dict, accounts: list[dict], voice:
             "attach an image: a person adds it on the Publish page. A network that needs an "
             "image (see networks) cannot be scheduled until then",
             "delete anything, connect or remove accounts, or change people",
-            "create general tasks: the plan holds posts and dated events only",
+            "contact a partner: a person does that, on the partner's own channel. Never mark an "
+            "ask `asked` or `agreed` unless a person has told you it happened",
+            "create general tasks: the plan holds posts, dated events and asks of partners only",
         ],
         "voice": {
             "what_this_is": "The team's own standing guidance for whoever writes its content: "
@@ -159,12 +198,28 @@ def guide(settings: Settings, user: User, me: dict, accounts: list[dict], voice:
             **({} if voice else {"note": "The team has not written one yet. Ask before assuming a tone."}),
         },
         "post_steps": STEPS,
+        "partners": {
+            "what_this_is": "Other organisations and people the team asks to pass a campaign "
+            "on: a repost, a quote post, a shoutout, a post of their own. A partner is a name, a "
+            "note and their channels; the team reaches them through those channels. An ask "
+            "belongs to one campaign and one partner, may point at one of the team's posts, and "
+            "has a person who does the asking.",
+            "ask_steps": ASK_STEPS,
+            "links": (
+                "To tell one partner's visitors from another's, make a measured link for the "
+                "ask with `create_link` and its `ask_id`, and give the partner that link to post."
+                if settings.links_url
+                else "This install has no short links, so a partner's visitors are not counted."
+            ),
+        },
         "how_to_work": [
             "Start from `list_campaigns` and `get_campaign`: the brief says what the campaign is "
             "for, the events are its fixed dates, and its posts show what is planned.",
             "`list_todo` is what is waiting on you (the person you act as).",
             "Every post you are given carries `step` and `next`: the tools that apply to it now, "
             "and for any that is not allowed, why. Follow `next` instead of guessing.",
+            "`get_campaign` also lists the asks of partners in it, each with `next`. Before "
+            "adding a partner, look in `list_partners`: use the one that is there.",
             "To add to the plan, `plan_post` with a line on what the post is for and when it "
             "should be ready. Add the words then or later with `write_post`.",
             "Write to the limits of the accounts the post names (see networks). A draft may "

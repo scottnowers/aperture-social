@@ -1,6 +1,6 @@
 [project]
 name = "aperture-social-api"
-version = "0.1.0"
+version = "0.3.0"
 description = "Aperture Social API and worker (FastAPI on Cloud Run, behind IAP)"
 requires-python = ">=3.12,<3.13"
 dependencies = [

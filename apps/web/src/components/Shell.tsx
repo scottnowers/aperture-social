@@ -45,6 +45,7 @@ const NAV: { group: string; entries: Entry[] }[] = [
     group: 'Campaigns',
     entries: [
       { href: '/campaigns', icon: 'campaign', label: 'Campaigns' },
+      { href: '/partners', icon: 'handshake', label: 'Partners' },
       { href: '/assets', icon: 'perm_media', label: 'Assets' },
       { href: '/results', icon: 'monitoring', label: 'Results', soon: true },
       { href: '/activity', icon: 'history', label: 'Activity' },
@@ -161,8 +162,8 @@ export function Shell({
     setOpen(false);
     setMenu(false);
     if (status)
-      call<{ posts: unknown[] }>('GET', '/api/inbox')
-        .then((list) => setWaiting(list.posts.length))
+      call<{ posts: unknown[]; asks: unknown[] }>('GET', '/api/inbox')
+        .then((list) => setWaiting(list.posts.length + list.asks.length))
         .catch(() => {});
   }, [pathname, status]);
 
@@ -376,6 +377,10 @@ const BADGE: Record<string, string> = {
   manual: 'wait',
   review: 'wait',
   ready: 'ok',
+  to_ask: 'wait',
+  asked: 'wait',
+  agreed: 'ok',
+  declined: 'plain',
   planning: 'plain',
   completed: 'ok',
   done: 'ok',

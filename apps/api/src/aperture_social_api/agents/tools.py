@@ -17,11 +17,11 @@ from mcp.types import ToolAnnotations
 from pydantic import Field, ValidationError
 from sqlalchemy import select
 
-from .. import api, db, links, planning, publishing
+from .. import api, db, links, partners, planning, publishing
 from ..config import Settings
 from ..models import PlanItem, Post, User
 from . import oauth
-from .guide import INSTRUCTIONS, guide, name_of, next_actions, step_of
+from .guide import INSTRUCTIONS, ask_actions, guide, name_of, next_actions, step_of
 
 READ = ToolAnnotations(readOnlyHint=True)
 WRITE = ToolAnnotations(readOnlyHint=False, destructiveHint=False)
@@ -115,6 +115,47 @@ def show(post: dict, user: User) -> dict:
     }
 
 
+def show_partner(p: dict) -> dict:
+    return {
+        "id": p["id"],
+        "name": p["name"],
+        "notes": p["notes"],
+        "channels": [{"platform": c["platform"], "handle": c["handle"]} for c in p["channels"]],
+        **({"archived": True} if p["archived"] else {}),
+        **(
+            {
+                "asks_open": p["counts"]["asks_open"],
+                "asks_done": p["counts"]["asks_done"],
+                "posts_recorded": p["counts"]["posts"],
+            }
+            if "counts" in p
+            else {}
+        ),
+    }
+
+
+def show_ask(a: dict) -> dict:
+    """An ask of a partner as an agent sees it."""
+    return {
+        "id": a["id"],
+        "step": a["status"],
+        "asks_for": a["kind"],
+        "note": a["note"],
+        "partner": show_partner(a["partner"]),
+        "campaign": {"id": a["campaign"]["id"], "name": a["campaign"]["name"]},
+        "about_post_id": a["post"]["id"] if a["post"] else None,
+        "asking": name_of(a["owner"]),
+        "due_on": a["due_on"],
+        "posted": [{"platform": e["platform"], "url": e["url"]} for e in a["engagements"]],
+        # Measured links made for this partner: visits to them count as theirs.
+        "links": [
+            {"id": k["id"], "url": k["url"], "destination": k["destination"], "clicks": k["clicks"], "visitors": k["visitors"]}
+            for k in a["links"]
+        ],
+        "next": ask_actions(a),
+    }
+
+
 def _campaign(c: dict) -> dict:
     return {
         "id": c["id"],
@@ -129,6 +170,8 @@ def _campaign(c: dict) -> dict:
             {
                 "posts_planned": c["counts"]["posts_planned"],
                 "posts_published": c["counts"]["posts_published"],
+                "asks_open": c["counts"]["asks_open"],
+                "partner_posts": c["counts"]["partner_posts"],
             }
             if "counts" in c
             else {}
@@ -248,19 +291,22 @@ def build(settings: Settings) -> MCPServer:
     @server.tool(annotations=READ)
     async def get_campaign(campaign_id: Id) -> dict[str, Any]:
         """One campaign in full: its brief and dates, its dated events, its
-        posts (each with its step and what can be done next), and which of
-        them are waiting on you."""
+        posts (each with its step and what can be done next), what has been
+        asked of partners, and which of these are waiting on you."""
         with plain():
             user, cid = await me(), _id(campaign_id, "campaign")
             campaign = await planning.get_campaign(cid, user, settings)
             items = await planning.list_items(cid, False, user, settings)
             posts = await api.list_posts(cid, user, settings)
             todo = await planning.inbox(None, False, cid, user, settings)
+            asks = await partners.list_asks(cid, None, None, user, settings)
             return {
                 **_campaign(campaign),
                 "events": [_event(i) for i in items if i["kind"] == "event"],
                 "posts": [show(p, user) for p in posts],
+                "partner_asks": [show_ask(a) for a in asks],
                 "waiting_on_you": [p["id"] for p in todo["posts"]],
+                "asks_waiting_on_you": [a["id"] for a in todo["asks"]],
             }
 
     @server.tool(annotations=WRITE)
@@ -382,7 +428,8 @@ def build(settings: Settings) -> MCPServer:
         campaign_id: Id | None = None,
     ) -> dict[str, Any]:
         """The content waiting on someone: posts to write, to finish, to post
-        by hand and to review, soonest first. Also recent comments that mention them."""
+        by hand and to review, soonest first; the partners they still have to
+        ask or hear back from; and recent comments that mention them."""
         with plain():
             user = await me()
             person_id = None if who in ("me", "everyone") else _id(who, "person")
@@ -395,6 +442,7 @@ def build(settings: Settings) -> MCPServer:
             )
             return {
                 "posts": [show(p, user) for p in found["posts"]],
+                "partner_asks": [show_ask(a) for a in found["asks"]],
                 "mentions": [
                     {
                         "from": name_of(c["author"]),
@@ -598,6 +646,7 @@ def build(settings: Settings) -> MCPServer:
             "label": link["label"],
             "channel": link["channel"] or None,
             "post_id": link["post_id"],
+            "ask_id": link["ask_id"],
             "campaign": (
                 {"id": link["campaign"]["id"], "name": link["campaign"]["name"]}
                 if link["campaign"]
@@ -609,16 +658,20 @@ def build(settings: Settings) -> MCPServer:
         }
 
     @server.tool(annotations=READ)
-    async def list_links(campaign_id: Id | None = None, post_id: Id | None = None) -> dict[str, Any]:
+    async def list_links(
+        campaign_id: Id | None = None, post_id: Id | None = None, ask_id: Id | None = None
+    ) -> dict[str, Any]:
         """The team's measured short links, with how many times each has been
         followed. Give `post_id` for the links made for one post (the QR code
-        on its flyer). Use an existing link for a destination before making another."""
+        on its flyer), or `ask_id` for those made for one partner. Use an
+        existing link for a destination before making another."""
         with plain():
             user = await me()
             rows = await links.list_links(
                 _id(campaign_id, "campaign") if campaign_id else None,
                 False,
                 _id(post_id, "post") if post_id else None,
+                _id(ask_id, "ask") if ask_id else None,
                 user,
                 settings,
             )
@@ -634,6 +687,13 @@ def build(settings: Settings) -> MCPServer:
             Field(
                 description="The post it is for, e.g. an in-person post whose flyer carries its QR "
                 "code. The link then takes that post's campaign, and is marked in person if the post is."
+            ),
+        ] = None,
+        ask_id: Annotated[
+            str | None,
+            Field(
+                description="The ask of a partner it is for. The link then takes that ask's "
+                "campaign, and visits to it are counted as that partner's."
             ),
         ] = None,
         channel: Annotated[
@@ -658,8 +718,139 @@ def build(settings: Settings) -> MCPServer:
         with plain():
             user = await me()
             body = links.LinkIn.model_validate(
-                {"destination": destination, "label": label, **_given(campaign_id=campaign_id, post_id=post_id, channel=channel, slug=name)}
+                {"destination": destination, "label": label, **_given(campaign_id=campaign_id, post_id=post_id, ask_id=ask_id, channel=channel, slug=name)}
             )
             return _short(await links.create_link(body, user, settings))
+
+    # --- partners ---------------------------------------------------------------
+
+    Channels = Annotated[
+        list[dict[str, str]] | None,
+        Field(
+            description='Their accounts, each {"platform": ..., "handle": ...}, e.g. '
+            '{"platform": "bluesky", "handle": "name.bsky.social"}. Mastodon and Mobilizon '
+            'need the server too: {"platform": "mastodon", "handle": "name@example.social"}.'
+        ),
+    ]
+
+    @server.tool(annotations=READ)
+    async def list_partners() -> dict[str, Any]:
+        """The organisations and people the team asks to pass its content on,
+        with their channels and how many asks each has open and done."""
+        with plain():
+            user = await me()
+            return {"partners": [show_partner(p) for p in await partners.list_partners(False, user, settings)]}
+
+    @server.tool(annotations=WRITE)
+    async def add_partner(
+        name: str,
+        notes: Annotated[str, Field(description="Who they are and why they fit. No personal contact details.")] = "",
+        channels: Channels = None,
+        partner_id: Annotated[
+            str | None, Field(description="Give this to add channels or change the note of a partner already listed.")
+        ] = None,
+    ) -> dict[str, Any]:
+        """Add a partner, or with `partner_id` add channels to one already
+        listed. Look in `list_partners` first: a partner is listed once."""
+        with plain():
+            user = await me()
+            if partner_id:
+                body = partners.PartnerIn.model_validate(
+                    {"name": name, "channels": channels or [], **({"notes": notes} if notes else {})}
+                )
+                return show_partner(
+                    await partners.update_partner(_id(partner_id, "partner"), body, user, settings)
+                )
+            body = partners.PartnerIn.model_validate({"name": name, "notes": notes, "channels": channels or []})
+            return show_partner(await partners.create_partner(body, user, settings))
+
+    @server.tool(annotations=READ)
+    async def list_asks(
+        campaign_id: Id | None = None,
+        partner_id: Id | None = None,
+        step: Literal["to_ask", "asked", "agreed", "done", "declined"] | None = None,
+    ) -> dict[str, Any]:
+        """What has been asked of partners: of one campaign, of one partner, or
+        at one step. Each carries the links to what the partner posted and `next`."""
+        with plain():
+            user = await me()
+            rows = await partners.list_asks(
+                _id(campaign_id, "campaign") if campaign_id else None,
+                _id(partner_id, "partner") if partner_id else None,
+                step,
+                user,
+                settings,
+            )
+            return {"asks": [show_ask(a) for a in rows]}
+
+    AskFor = Literal["repost", "quote", "shoutout", "own_post", "other"]
+
+    @server.tool(annotations=WRITE)
+    async def add_ask(
+        campaign_id: Id,
+        partner_id: Id,
+        asks_for: AskFor = "repost",
+        note: Annotated[str, Field(description="What exactly is asked, in a line.", max_length=500)] = "",
+        about_post_id: Annotated[
+            str | None, Field(description="The team's post it is about, e.g. the one to repost.")
+        ] = None,
+        asking_id: Annotated[
+            str | None, Field(description="Who on the team will ask. Left out: the person you act as.")
+        ] = None,
+        due_on: Day | None = None,
+    ) -> dict[str, Any]:
+        """Add something to ask of a partner in a campaign. Nothing is sent to
+        the partner: it appears on the to-do list of the person who will ask."""
+        with plain():
+            user = await me()
+            body = partners.AskIn.model_validate(
+                {
+                    "campaign_id": campaign_id,
+                    "partner_id": partner_id,
+                    "kind": asks_for,
+                    "note": note,
+                    **_given(post_id=about_post_id, owner_id=asking_id, due_on=due_on),
+                }
+            )
+            return show_ask(await partners.create_ask(body, user, settings))
+
+    @server.tool(annotations=WRITE)
+    async def update_ask(
+        ask_id: Id,
+        status: Literal["to_ask", "asked", "agreed", "declined"] | None = None,
+        asks_for: AskFor | None = None,
+        note: str | None = None,
+        about_post_id: Id | None = None,
+        asking_id: Id | None = None,
+        due_on: Day | None = None,
+    ) -> dict[str, Any]:
+        """Move an ask on as a person reports it (asked, agreed, declined), or
+        change what it asks. Anything you leave out stays as it is. An ask
+        becomes done only through `record_engagement`."""
+        with plain():
+            user = await me()
+            body = partners.AskIn.model_validate(
+                _given(
+                    status=status,
+                    kind=asks_for,
+                    note=note,
+                    post_id=about_post_id,
+                    owner_id=asking_id,
+                    due_on=due_on,
+                )
+            )
+            return show_ask(await partners.update_ask(_id(ask_id, "ask"), body, user, settings))
+
+    @server.tool(annotations=WRITE)
+    async def record_engagement(
+        ask_id: Id,
+        url: Annotated[str, Field(description="The https link to what the partner posted, on their channel.")],
+    ) -> dict[str, Any]:
+        """Record what a partner posted in answer to an ask: the link to it.
+        The ask is then done. Use only for a post that really exists."""
+        with plain():
+            user = await me()
+            body = partners.EngagementIn.model_validate({"url": url})
+            return show_ask(await partners.add_engagement(_id(ask_id, "ask"), body, user, settings))
 
     return server

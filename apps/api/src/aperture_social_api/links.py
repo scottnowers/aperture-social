@@ -34,7 +34,7 @@ from sqlalchemy.orm import selectinload
 from . import db, publishing
 from .api import MANUAL_HOSTS, from_this_app, person
 from .config import Settings, get_settings
-from .models import Campaign, Click, Link, LinkDay, LinkSalt, Post, PostTarget, User
+from .models import Ask, Campaign, Click, Link, LinkDay, LinkSalt, Post, PostTarget, User
 from .platforms import ADAPTERS
 
 KEEP_CLICKS = timedelta(days=30)
@@ -79,6 +79,9 @@ def tracked(link: Link) -> str:
             add["utm_medium"] = (
                 "social" if link.channel in ADAPTERS or link.channel in MANUAL_HOSTS else link.channel
             )
+    if link.ask is not None:
+        # Made for a partner: a visit is theirs, whichever network it came through.
+        add["utm_source"], add["utm_medium"] = link.ask.partner.slug, "partner"
     if link.campaign is not None:
         add["utm_campaign"] = link.campaign.slug
     query = [*parse_qsl(parts.query, keep_blank_values=True), *((k, v) for k, v in add.items() if k not in have)]
@@ -117,7 +120,9 @@ async def follow(slug: str, request: Request, settings: Settings = Depends(get_s
     agent = request.headers.get("user-agent", "")
     async with db.session(settings) as s:
         link = await s.scalar(
-            select(Link).where(Link.slug == slug).options(selectinload(Link.campaign))
+            select(Link)
+            .where(Link.slug == slug)
+            .options(selectinload(Link.campaign), selectinload(Link.ask).selectinload(Ask.partner))
         )
         if link is None or link.archived_at is not None:
             return NOT_IN_USE
@@ -212,6 +217,7 @@ def _link(settings: Settings, link: Link, counts: dict) -> dict:
         "label": link.label,
         "channel": link.channel,
         "post_id": str(link.post_id) if link.post_id else None,
+        "ask_id": str(link.ask_id) if link.ask_id else None,
         "campaign": (
             {"id": str(link.campaign.id), "name": link.campaign.name, "color": link.campaign.color}
             if link.campaign
@@ -243,13 +249,16 @@ class LinkIn(BaseModel):
     channel: str | None = None
     # The post it is for: the QR code on that post's flyer, say.
     post_id: uuid.UUID | None = None
+    # The ask of a partner it is for: visits then count as that partner's.
+    ask_id: uuid.UUID | None = None
     # A name to use in the address, for a link people will read. Left out: six characters.
     slug: str | None = Field(default=None, max_length=64)
     archived: bool | None = None
 
 
-async def _checked(s, user: User, body: LinkIn) -> Post | None:
-    """Refuse what does not exist. Returns the post the link is for, if one is named."""
+async def _checked(s, user: User, body: LinkIn) -> tuple[Post | None, Ask | None]:
+    """Refuse what does not exist. Returns the post and the partner ask the
+    link is for, where one is named."""
     if body.channel and body.channel not in CHANNELS:
         raise HTTPException(400, f"A link's channel is one of: {', '.join(CHANNELS)}")
     post = None
@@ -263,7 +272,12 @@ async def _checked(s, user: User, body: LinkIn) -> Post | None:
         campaign = await s.get(Campaign, body.campaign_id)
         if campaign is None or campaign.workspace_id != user.workspace_id:
             raise HTTPException(400, "That campaign no longer exists")
-    return post
+    ask = None
+    if body.ask_id:
+        ask = await s.get(Ask, body.ask_id, options=[selectinload(Ask.partner)])
+        if ask is None or ask.workspace_id != user.workspace_id:
+            raise HTTPException(400, "That ask no longer exists")
+    return post, ask
 
 
 @signed_in.get("/api/links")
@@ -271,12 +285,15 @@ async def list_links(
     campaign_id: uuid.UUID | None = None,
     archived: bool = False,
     post_id: uuid.UUID | None = None,
+    ask_id: uuid.UUID | None = None,
     user: User = Depends(person),
     settings: Settings = Depends(get_settings),
 ) -> list[dict]:
     query = select(Link).where(Link.workspace_id == user.workspace_id)
     if post_id:
         query = query.where(Link.post_id == post_id)
+    if ask_id:
+        query = query.where(Link.ask_id == ask_id)
     if campaign_id:
         query = query.where(Link.campaign_id == campaign_id)
     if not archived:
@@ -301,7 +318,7 @@ async def create_link(
     for _ in range(5):
         try:
             async with db.session(settings) as s:
-                post = await _checked(s, user, body)
+                post, ask = await _checked(s, user, body)
                 # A link made for a post takes that post's campaign, and is
                 # in-person if the post is: what a flyer's QR code needs.
                 campaign_id, channel = body.campaign_id, body.channel or ""
@@ -313,14 +330,19 @@ async def create_link(
                         if MANUAL_HOSTS.get(t.account.platform, ()) is None
                     ]
                     channel = channel or (in_person[0] if in_person else "")
+                label = " ".join((body.label or "").split())
+                if ask is not None:
+                    # A link made for a partner belongs to the campaign they were asked in.
+                    campaign_id, label = ask.campaign_id, label or ask.partner.name
                 link = Link(
                     workspace_id=user.workspace_id,
                     slug=named or new_slug(),
                     destination=destination,
-                    label=" ".join((body.label or "").split()),
+                    label=label,
                     campaign_id=campaign_id,
                     channel=channel,
                     post_id=post.id if post is not None else None,
+                    ask_id=ask.id if ask is not None else None,
                     created_by=user.id,
                 )
                 s.add(link)
@@ -403,6 +425,8 @@ async def update_link(
             link.campaign_id = body.campaign_id
         if "post_id" in sent:
             link.post_id = body.post_id
+        if "ask_id" in sent:
+            link.ask_id = body.ask_id
         if body.archived is not None:
             link.archived_at = (link.archived_at or publishing.now()) if body.archived else None
         await s.flush()

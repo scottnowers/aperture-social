@@ -21,8 +21,10 @@ from .config import Settings, get_settings
 from .models import (
     Account,
     Activity,
+    Ask,
     Campaign,
     Comment,
+    Engagement,
     PlanItem,
     Post,
     PostTarget,
@@ -124,13 +126,12 @@ def _campaign(c: Campaign, counts: dict | None = None) -> dict:
 
 
 async def _counts(s: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, dict]:
-    """Per campaign: items open and done, posts planned and published."""
+    """Per campaign: items open and done, posts planned and published, asks of
+    partners still open, and links to what partners posted."""
     out: dict[uuid.UUID, dict] = {}
 
     def slot(campaign_id: uuid.UUID) -> dict:
-        return out.setdefault(
-            campaign_id, {"items_open": 0, "items_done": 0, "posts_planned": 0, "posts_published": 0}
-        )
+        return out.setdefault(campaign_id, dict(_EMPTY))
 
     items = await s.execute(
         select(PlanItem.campaign_id, PlanItem.status, func.count())
@@ -152,10 +153,32 @@ async def _counts(s: AsyncSession, workspace_id: uuid.UUID) -> dict[uuid.UUID, d
             slot(campaign_id)["posts_published"] += n
         elif status in ("stub", "draft", "scheduled", "publishing"):
             slot(campaign_id)["posts_planned"] += n
+    asks = await s.execute(
+        select(Ask.campaign_id, func.count())
+        .where(Ask.workspace_id == workspace_id, Ask.status.in_(("to_ask", "asked", "agreed")))
+        .group_by(Ask.campaign_id)
+    )
+    for campaign_id, n in asks:
+        slot(campaign_id)["asks_open"] = n
+    partner_posts = await s.execute(
+        select(Ask.campaign_id, func.count())
+        .join(Engagement, Engagement.ask_id == Ask.id)
+        .where(Ask.workspace_id == workspace_id)
+        .group_by(Ask.campaign_id)
+    )
+    for campaign_id, n in partner_posts:
+        slot(campaign_id)["partner_posts"] = n
     return out
 
 
-_EMPTY = {"items_open": 0, "items_done": 0, "posts_planned": 0, "posts_published": 0}
+_EMPTY = {
+    "items_open": 0,
+    "items_done": 0,
+    "posts_planned": 0,
+    "posts_published": 0,
+    "asks_open": 0,
+    "partner_posts": 0,
+}
 _CAMPAIGN_OPTIONS = (selectinload(Campaign.owner),)
 
 
@@ -296,7 +319,7 @@ async def delete_campaign(
         campaign = await _mine(s, Campaign, campaign_id, user, "campaign")
         counts = (await _counts(s, user.workspace_id)).get(campaign.id)
         if counts and any(counts.values()):
-            raise HTTPException(409, "This campaign has posts or plan items. Archive it instead.")
+            raise HTTPException(409, "This campaign has posts, plan items or asks of partners. Archive it instead.")
         await s.execute(
             delete(Comment).where(Comment.subject_type == "campaign", Comment.subject_id == campaign.id)
         )
@@ -649,8 +672,12 @@ async def inbox(
     settings: Settings = Depends(get_settings),
 ) -> dict:
     """A to-do list of content: the posts one person still has to write,
-    finish, post by hand or review, plus recent comments that mention them. The signed-in person's by default; `person_id` names a teammate and
-    `everyone` lists the whole team's."""
+    finish, post by hand or review, the partners they still have to ask or
+    hear back from, plus recent comments that mention them. The signed-in
+    person's by default; `person_id` names a teammate and `everyone` lists the
+    whole team's."""
+    from . import partners  # it builds on this module
+
     who = person_id or user.id
     def targets(*where):
         """Posts with a target matching `where` (on PostTarget and Account)."""
@@ -704,6 +731,7 @@ async def inbox(
         return {
             "mentions": [_comment(c) for c in mentions],
             "posts": [_post(p) for p in posts],
+            "asks": await partners.waiting(s, settings, user, who, everyone, campaign_id),
         }
 
 

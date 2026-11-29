@@ -399,6 +399,110 @@ class AgentToken(Base):
     created_at: Mapped[datetime] = _created()
 
 
+# --- partners ---------------------------------------------------------------------
+# Other organisations and people a campaign asks to pass its content on.
+
+
+class Partner(Base):
+    """Someone outside the team with channels of their own. No contact details
+    are kept: a partner is reached through their channels."""
+
+    __tablename__ = "partners"
+    __table_args__ = (UniqueConstraint("workspace_id", "slug"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    name: Mapped[str] = mapped_column(String(200))
+    # Lower case, hyphenated, set once; becomes utm_source on a link made for them.
+    slug: Mapped[str] = mapped_column(String(80))
+    notes: Mapped[str] = mapped_column(Text, default="", server_default="")
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+    archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    channels: Mapped[list["PartnerChannel"]] = relationship(
+        back_populates="partner", cascade="all, delete-orphan", order_by="PartnerChannel.created_at"
+    )
+
+
+class PartnerChannel(Base):
+    """One of a partner's accounts on a network."""
+
+    __tablename__ = "partner_channels"
+    __table_args__ = (UniqueConstraint("partner_id", "platform", "service_url", "handle"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    partner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("partners.id", ondelete="CASCADE"))
+    platform: Mapped[str] = mapped_column(String(20))
+    service_url: Mapped[str] = mapped_column(String(300))
+    handle: Mapped[str] = mapped_column(String(300))
+    created_at: Mapped[datetime] = _created()
+
+    partner: Mapped[Partner] = relationship(back_populates="channels")
+
+
+class Ask(Base):
+    """Something a campaign asks of a partner: repost this, give us a shoutout.
+
+    to_ask -> asked -> agreed -> done, or declined. It is done when a link to
+    what the partner posted is recorded (an Engagement), never by hand.
+    """
+
+    __tablename__ = "asks"
+    __table_args__ = (Index("ix_asks_campaign", "campaign_id"), Index("ix_asks_partner", "partner_id"))
+
+    id: Mapped[uuid.UUID] = _pk()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    campaign_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("campaigns.id", ondelete="CASCADE"))
+    partner_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("partners.id"))
+    # The post of ours it is about, if it is about one.
+    post_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("posts.id", ondelete="SET NULL"))
+    kind: Mapped[str] = mapped_column(String(20), default="repost")
+    note: Mapped[str] = mapped_column(String(500), default="", server_default="")
+    status: Mapped[str] = mapped_column(String(20), default="to_ask")
+    # Who on the team is doing the asking.
+    owner_id: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    due_on: Mapped[date | None] = mapped_column(Date)
+    created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+    asked_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    done_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+
+    campaign: Mapped[Campaign] = relationship()
+    partner: Mapped[Partner] = relationship()
+    post: Mapped["Post | None"] = relationship()
+    owner: Mapped[User | None] = relationship(foreign_keys=[owner_id])
+    engagements: Mapped[list["Engagement"]] = relationship(
+        back_populates="ask", cascade="all, delete-orphan", order_by="Engagement.created_at"
+    )
+    # Measured links made for this partner in this campaign.
+    links: Mapped[list["Link"]] = relationship(
+        viewonly=True, order_by="Link.created_at", back_populates="ask"
+    )
+
+
+class Engagement(Base):
+    """What a partner actually posted: the link to it on their channel."""
+
+    __tablename__ = "engagements"
+    __table_args__ = (UniqueConstraint("ask_id", "url"),)
+
+    id: Mapped[uuid.UUID] = _pk()
+    workspace_id: Mapped[uuid.UUID] = _workspace()
+    ask_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("asks.id", ondelete="CASCADE"))
+    channel_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("partner_channels.id", ondelete="SET NULL")
+    )
+    platform: Mapped[str] = mapped_column(String(20))
+    url: Mapped[str] = mapped_column(String(600))
+    recorded_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
+    created_at: Mapped[datetime] = _created()
+
+    ask: Mapped[Ask] = relationship(back_populates="engagements")
+    channel: Mapped[PartnerChannel | None] = relationship()
+
+
 # --- measured links ---------------------------------------------------------------
 # A short address on the install's own domain that counts who follows it.
 # A QR code is one of these, drawn.
@@ -422,12 +526,17 @@ class Link(Base):
     post_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("posts.id", ondelete="SET NULL"), index=True
     )
+    # The partner ask it was made for, if any: visits then count as that partner's.
+    ask_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("asks.id", ondelete="SET NULL"), index=True
+    )
     created_by: Mapped[uuid.UUID] = mapped_column(ForeignKey("users.id"))
     created_at: Mapped[datetime] = _created()
     # Archived: the address stops working and frees nothing; a slug is never reused.
     archived_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
 
     campaign: Mapped[Campaign | None] = relationship()
+    ask: Mapped[Ask | None] = relationship(back_populates="links")
 
 
 class Click(Base):
