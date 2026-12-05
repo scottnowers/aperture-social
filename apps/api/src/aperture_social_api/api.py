@@ -662,6 +662,14 @@ MANUAL_HOSTS: dict[str, tuple[str, ...] | None] = {
     "inperson": None,
 }
 
+# Every network a post can be on, and the hosts a link to one may be on. Empty:
+# many servers, so the link is on the account's own.
+POST_HOSTS: dict[str, tuple[str, ...]] = {
+    "bluesky": ("bsky.app",),
+    "mastodon": (),
+    **{name: hosts for name, hosts in MANUAL_HOSTS.items() if hosts is not None},
+}
+
 _HOSTNAME = re.compile(r"(?=.{4,253}$)([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}")
 
 
@@ -878,6 +886,8 @@ def _post(p: Post) -> dict:
                 "owner_id": str(t.account.owner_id) if t.account.owner_id else None,
                 # Posted by hand: `manual` status means it is waiting for that.
                 "manual": t.account.manual,
+                # Recorded from a link to a post a person made themselves.
+                "by_hand": t.account.manual or t.by_hand,
                 "status": t.status,
                 "url": t.remote_url,
                 "error": t.error,
@@ -1333,3 +1343,169 @@ async def retry_target(
         post.status = "publishing"
     await publishing.enqueue(settings, target_id)
     return {"retrying": str(target_id)}
+
+
+# --- already posted -----------------------------------------------------------
+# A post a person made on the network themselves, outside the plan or ahead of
+# it. Recording its link lines the plan up with what is out. Nothing is sent.
+
+
+class Recorded(BaseModel):
+    url: str = Field("", max_length=600)
+    # Where it went, for something done in person. Kept in Activity.
+    note: str = Field("", max_length=200)
+    posted_at: datetime | None = None  # None: now
+    # Only needed when the link does not settle which account it was.
+    account_id: uuid.UUID | None = None
+    text: str | None = Field(None, max_length=5000)
+    # For a post that is not in the plan yet.
+    brief: str = Field("", max_length=500)
+    campaign_id: uuid.UUID | None = None
+
+
+def _named_in(url: str, account: Account) -> bool:
+    """The account's name is part of the link's address."""
+    name = account.handle.removeprefix("u/").lstrip("@").partition("@")[0].lower()
+    return name in {part.lstrip("@").lower() for part in urlsplit(url).path.split("/") if part}
+
+
+async def _account_of(s, user: User, post: Post, body: Recorded) -> tuple[Account, str | None, str]:
+    """The account a recorded post was made on, its link, and for something
+    done in person where it went. The link's hostname gives the network; then
+    the post's own account there, the account named in the link, or the only one."""
+    url = body.url.strip()
+    accounts = (
+        await s.scalars(
+            select(Account).where(Account.workspace_id == user.workspace_id).order_by(Account.handle)
+        )
+    ).all()
+    chosen = next((a for a in accounts if a.id == body.account_id), None)
+    if body.account_id and chosen is None:
+        raise HTTPException(400, "That account is not connected")
+    in_person = chosen is not None and MANUAL_HOSTS.get(chosen.platform, ()) is None
+    if in_person:
+        if url:
+            raise HTTPException(400, "Nothing done in person has a link. Say where it went in the note")
+        return chosen, None, " ".join(body.note.split())
+    host = _host(url)
+    if urlsplit(url).scheme != "https" or not host:
+        raise HTTPException(400, "Paste the full https link to the post")
+    platform = next((name for name, hosts in POST_HOSTS.items() if host in hosts), None)
+
+    def there(a: Account) -> bool:
+        if platform:
+            return a.platform == platform
+        return POST_HOSTS.get(a.platform) == () and _host(a.service_url) == host
+
+    if chosen is not None:
+        if not there(chosen):
+            raise HTTPException(400, f"That link is not to a post by {chosen.handle}")
+        return chosen, url, ""
+    on = [a for a in accounts if there(a)]
+    if not on:
+        raise HTTPException(
+            400,
+            f"No account here is on {platform or host}. Add the account on Accounts first, "
+            "then record the link.",
+        )
+    planned = {t.account_id for t in post.targets}
+    for narrowed in (
+        [a for a in on if a.id in planned and _named_in(url, a)],
+        [a for a in on if a.id in planned],
+        [a for a in on if _named_in(url, a)],
+        on,
+    ):
+        if len(narrowed) == 1:
+            return narrowed[0], url, ""
+    names = ", ".join(f"{a.handle} ({a.id})" for a in on)
+    raise HTTPException(400, f"Which account posted it? Give account_id, one of: {names}")
+
+
+async def _record(s, user: User, post: Post, body: Recorded) -> None:
+    """Mark a post as out on one account, from the link to it. `post` is locked."""
+    when = _when(body.posted_at) or publishing.now()
+    if when > publishing.now() + timedelta(minutes=1):
+        raise HTTPException(400, "Give the time it was posted, which cannot be in the future")
+    if post.status == "archived":
+        raise HTTPException(409, "This post is archived")
+    account, url, where = await _account_of(s, user, post, body)
+    await _must_own(s, user, account, "record its post")
+    target = next((t for t in post.targets if t.account_id == account.id), None)
+    if post.status == "publishing":
+        if target is None or target.status != "manual":
+            raise HTTPException(409, "This post is going out now. Record the link once it has finished")
+    elif post.status in ("published", "partial", "failed"):
+        if target is not None and target.status == "published":
+            raise HTTPException(409, f"This post already has its link for {account.handle}")
+    else:  # stub | draft | scheduled: it is out now, on this account only
+        for other in list(post.targets):
+            if other is not target:
+                post.targets.remove(other)
+        if body.text is not None and body.text.strip():
+            post.text = body.text.strip()
+        post.scheduled_at, post.ready_at = when, None
+        post.status = "publishing"  # settled below
+    if target is None:
+        target = _target(user, account)
+        post.targets.append(target)
+    target.status, target.remote_url, target.error = "published", url, None
+    target.by_hand, target.published_at = True, when
+    what = f"Post {_short(post.text or post.brief)}"
+    publishing.note(
+        s,
+        post,
+        "posted",
+        f"{what} done in person as {account.handle}" + (f": {where}" if where else "")
+        if url is None
+        else f"{what} posted by hand to {account.handle}",
+        actor=user,
+    )
+    await s.flush()
+    await publishing._settle_post(s, post.id)
+
+
+@router.post("/api/posts/posted", dependencies=[Depends(from_this_app)])
+async def record_new_post(
+    body: Recorded, user: User = Depends(person), settings: Settings = Depends(get_settings)
+) -> dict:
+    """Add a post that is already out and was never in the plan: its link, and
+    its words or a line on what it was. Nothing is sent."""
+    text, brief = (body.text or "").strip(), " ".join(body.brief.split())
+    if not text and not brief:
+        raise HTTPException(400, "Give the post's words, or a line on what it was")
+    async with db.session(settings) as s:
+        await _checked(s, user, text, [], None, body.campaign_id, draft=True, stub=not text)
+        post = Post(
+            workspace_id=user.workspace_id,
+            author_id=user.id,
+            text=text,
+            brief=brief,
+            status="draft" if text else "stub",
+            campaign_id=body.campaign_id,
+        )
+        post.targets = []
+        s.add(post)
+        await s.flush()
+        await _record(s, user, post, body)
+    async with db.session(settings) as s:
+        return _post(await s.get(Post, post.id, options=_POST_OPTIONS, populate_existing=True))
+
+
+@router.post("/api/posts/{post_id}/posted", dependencies=[Depends(from_this_app)])
+async def record_post(
+    post_id: uuid.UUID,
+    body: Recorded,
+    user: User = Depends(person),
+    settings: Settings = Depends(get_settings),
+) -> dict:
+    """Say a post in the plan is already out: a person made it on the network
+    themselves, and this is its link. A post that had not gone out becomes
+    published on that account alone, dated when it was posted; one that is out
+    gains the account. Nothing is sent."""
+    async with db.session(settings) as s:
+        post = await s.get(Post, post_id, options=_POST_OPTIONS, with_for_update=True)
+        if post is None or post.workspace_id != user.workspace_id:
+            raise HTTPException(404, "No such post")
+        await _record(s, user, post, body)
+    async with db.session(settings) as s:
+        return _post(await s.get(Post, post_id, options=_POST_OPTIONS, populate_existing=True))

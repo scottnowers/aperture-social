@@ -330,7 +330,7 @@ async def _settle_post(s: AsyncSession, post_id: uuid.UUID) -> None:
     else:
         post.status = "failed"
     if post.status != was and post.status in ("published", "partial", "failed"):
-        text = " ".join(post.text.split())
+        text = " ".join((post.text or post.brief).split())
         outcome = {
             "published": "published",
             "partial": "published on some networks only",
@@ -433,7 +433,7 @@ async def sync_post(settings: Settings, post_id: uuid.UUID, workspace_id: uuid.U
     _, targets = found
     result = {"checked": 0, "deleted": 0, "unknown": 0}
     for target in targets:
-        if target.account.manual:
+        if target.account.manual or target.by_hand:
             continue  # posted by hand: the app cannot ask the network about it
         context = await _context(settings, target.account)
         try:
@@ -496,7 +496,7 @@ async def delete_post(settings: Settings, post_id: uuid.UUID, workspace_id: uuid
         return "cancelled" if status == "scheduled" else "removed"
 
     for target in targets:
-        if target.account.manual:
+        if target.account.manual or target.by_hand:
             # Posted by hand, so only its person can take it down on the network.
             async with db.session(settings) as s:
                 row = await s.get(PostTarget, target.id, with_for_update=True)

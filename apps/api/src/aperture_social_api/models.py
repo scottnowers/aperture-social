@@ -5,6 +5,7 @@ import uuid
 from datetime import date, datetime
 
 from sqlalchemy import (
+    Boolean,
     Date,
     DateTime,
     ForeignKey,
@@ -212,6 +213,9 @@ class PostTarget(Base):
     queued_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     attempted_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     published_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
+    # Recorded from a link to a post a person made themselves, so the app holds
+    # no id for it on the network and can neither check nor remove it there.
+    by_hand: Mapped[bool] = mapped_column(Boolean, default=False, server_default="false")
     created_at: Mapped[datetime] = _created()
 
     post: Mapped[Post] = relationship(back_populates="targets")

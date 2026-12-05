@@ -102,7 +102,7 @@ def show(post: dict, user: User) -> dict:
                 "account_id": t["account_id"],
                 "platform": t["platform"],
                 "handle": t["handle"],
-                "by_hand": t["manual"],
+                "by_hand": t["by_hand"],
                 "status": t["status"],
                 **({"url": t["url"]} if t["url"] else {}),
                 **({"error": t["error"]} if t["error"] else {}),
@@ -587,23 +587,74 @@ def build(settings: Settings) -> MCPServer:
 
     @server.tool(annotations=WRITE)
     async def record_posted(
-        target_id: Annotated[str, Field(description="The `target_id` of the account, from the post's `accounts`.")],
         url: Annotated[
             str | None,
             Field(description="The https link to the post on the network. Leave out for in person."),
         ] = None,
+        post_id: Annotated[
+            str | None,
+            Field(
+                description="The post in the plan that this was. Left out, with `text` or "
+                "`brief`: a post that was never in the plan is added as already out."
+            ),
+        ] = None,
+        target_id: Annotated[
+            str | None,
+            Field(
+                description="Instead of `post_id`, for a post waiting to be posted by hand: "
+                "the `target_id` of the account, from the post's `accounts`."
+            ),
+        ] = None,
+        posted_at: Annotated[
+            str | None,
+            Field(description="When it was posted (ISO 8601 with a time zone). Left out: now."),
+        ] = None,
+        account_id: Annotated[
+            str | None,
+            Field(
+                description="Which account posted it. Only needed when the link does not "
+                "settle it, or for in person."
+            ),
+        ] = None,
+        text: Annotated[
+            str | None, Field(description="The words that were posted, if the post has none yet.")
+        ] = None,
+        brief: Annotated[
+            str | None, Field(description="For a post not in the plan: one line on what it was.")
+        ] = None,
+        campaign_id: Annotated[str | None, Field(description="For a post not in the plan.")] = None,
         note: Annotated[
             str | None,
             Field(description="In person only: where it went, e.g. which noticeboards (200 characters)."),
         ] = None,
     ) -> dict[str, Any]:
-        """Record that a scheduled post was made by hand: the link to it on
-        its network, or, for something done in person, that it was done. Use
-        only once it really has been."""
+        """Record that a post was made by hand: the link to it on its network,
+        or, for something done in person, that it was done. Works on a post at
+        any step before it is out (planned, draft, scheduled): it becomes
+        published on the account the link is on, dated `posted_at`, and any
+        other accounts are taken off it. Nothing is sent. Use only once a
+        person has really posted it."""
         with plain():
             user = await me()
-            body = api.Posted.model_validate({"url": url or "", "note": note or ""})
-            return show(await api.mark_posted(_id(target_id, "target"), body, user, settings), user)
+            if target_id:
+                body = api.Posted.model_validate({"url": url or "", "note": note or ""})
+                return show(await api.mark_posted(_id(target_id, "target"), body, user, settings), user)
+            body = api.Recorded.model_validate(
+                {
+                    "url": url or "",
+                    "note": note or "",
+                    **_given(
+                        posted_at=posted_at,
+                        account_id=account_id,
+                        text=text,
+                        brief=brief,
+                        campaign_id=campaign_id,
+                    ),
+                }
+            )
+            if post_id:
+                return show(await api.record_post(_id(post_id, "post"), body, user, settings), user)
+            return show(await api.record_new_post(body, user, settings), user)
 
     @server.tool(annotations=WRITE)
     async def mark_reviewed(post_id: Id) -> dict[str, Any]:

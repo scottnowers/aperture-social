@@ -4,6 +4,7 @@ A planner and publisher for a small team's social media, installed by Terraform 
 
 - **Plan** in campaigns: a brief, dated events, and a shared calendar of posts coloured by network.
 - **Write and send:** a post is planned, written, marked ready, scheduled, sent and then reviewed. Each person has a to-do list of what is waiting on them.
+- **Already posted it yourself?** Give the link and the post in the plan is marked as out, on the right account and the day it really went. Nothing is sent, so there is no duplicate. A post that was never planned can be added the same way.
 - **Accounts** are either an official channel, open to the whole team, or one person's own: anyone can draft for it, only its owner publishes.
 - **Partners:** keep the organisations and people you ask to repost, quote or mention a campaign, track each ask from asked to agreed, and record the link to what they posted. A link made for a partner counts the visitors they send.
 - **Measure:** short links and QR codes on your own domain that count visits without cookies.
@@ -77,7 +78,7 @@ That creates a public Cloud Run service on the name, serving an MCP endpoint at 
 
 - **Connecting.** The Claude connections page shows the address. Add it to Claude as a custom connector (in Claude Code: `claude mcp add --transport http aperture-social <address>`). Claude opens the install's approval page, which is behind the same Google sign-in as everything else, so only someone who can already sign in can let an agent in.
 - **Who it is.** A connected agent acts as the person who approved it. What it does appears in Activity under their name, marked with the connection's name.
-- **What it can do.** Read campaigns, the calendar, posts, accounts and people; create and edit campaigns and dated events; plan and write posts, mark them ready, comment, record a post made by hand, mark a post reviewed; keep the list of partners, add and move on asks of them, and record what a partner posted. It never contacts a partner. It schedules only if its person switched that on for the connection. It cannot delete, attach images, connect accounts or change people.
+- **What it can do.** Read campaigns, the calendar, posts, accounts and people; create and edit campaigns and dated events; plan and write posts, mark them ready, comment, record a post a person made by hand (at any step, or one that was never planned), mark a post reviewed; keep the list of partners, add and move on asks of them, and record what a partner posted. It never contacts a partner. It schedules only if its person switched that on for the connection. It cannot delete, attach images, connect accounts or change people.
 - **How it knows the rules.** Its `guide` tool states them, and every post it is given says which actions are open on it and why any is not. Both are built from the code that enforces the rules.
 - **How it knows your voice.** The Voice page holds one document for the whole team: how its content should sound, what to say and what to avoid. The guide hands it to every agent before it writes. Only people can change it.
 - **Cutting it off.** Anyone on the team can disconnect an agent on the Claude connections page. Access tokens last an hour; the sign-in accepts only Claude's own return addresses.

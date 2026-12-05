@@ -483,3 +483,95 @@ def test_a_post_only_by_hand_can_be_given_up(client, settings):
     assert client.get("/api/posts").json()[0]["status"] == "publishing"
     assert client.delete(f"/api/posts/{post['id']}").json() == {"outcome": "removed"}
     assert client.get("/api/posts").json() == []
+
+
+# --- a post that is already out --------------------------------------------------
+
+
+def test_a_planned_post_made_by_hand_is_recorded_from_its_link_and_never_sent(client, network, settings):
+    import asyncio
+
+    from aperture_social_api import publishing
+
+    bluesky = connect_bluesky(client, network)
+    x = client.post("/api/accounts/manual", json={"platform": "x", "handle": "@Institute"}).json()["id"]
+    network.routes["createRecord"] = SENT
+    link = "https://bsky.app/profile/pat.bsky.social/post/3kabc"
+    posted_at = (datetime.now(UTC) - timedelta(days=2)).isoformat()
+
+    # A draft meant for two accounts was posted by hand on the connected one.
+    draft = client.post(
+        "/api/posts", json={"text": "Doors at six", "draft": True, "account_ids": [bluesky, x]}
+    ).json()
+
+    def record(post_id: str, **body):
+        return client.post(f"/api/posts/{post_id}/posted", json=body)
+
+    assert record(draft["id"], url="http://bsky.app/profile/pat.bsky.social/post/1").status_code == 400
+    nowhere = record(draft["id"], url="https://www.tiktok.com/@institute/video/1")
+    assert nowhere.status_code == 400 and "Add the account" in nowhere.json()["detail"]
+    late = record(draft["id"], url=link, posted_at=soon(hours=2))
+    assert late.status_code == 400 and "future" in late.json()["detail"]
+
+    out = record(draft["id"], url=link, posted_at=posted_at)
+    assert out.status_code == 200, out.text
+    out = out.json()
+    assert out["status"] == "published" and out["reviewed"] is False
+    assert [(t["platform"], t["status"], t["url"], t["by_hand"]) for t in out["targets"]] == [
+        ("bluesky", "published", link, True)
+    ]
+    assert datetime.fromisoformat(out["scheduled_at"]) == datetime.fromisoformat(posted_at)
+    assert [p["id"] for p in client.get("/api/inbox").json()["posts"]] == [draft["id"]]  # to review
+    assert record(draft["id"], url=link).status_code == 409
+
+    # Made on another network as well: the post gains that account.
+    both = record(draft["id"], url="https://x.com/Institute/status/9").json()
+    assert {t["platform"] for t in both["targets"]} == {"bluesky", "x"} and both["status"] == "published"
+
+    # A place held with no words, and a scheduled post: neither is sent afterwards.
+    stub = client.post("/api/posts", json={"stub": True, "brief": "Thank the volunteers"}).json()
+    done = record(stub["id"], url=link.replace("3kabc", "3kdef")).json()
+    assert done["status"] == "published" and done["text"] == "" and done["brief"] == "Thank the volunteers"
+    planned = client.post(
+        "/api/posts", json={"text": "Last call", "account_ids": [bluesky, x], "scheduled_at": soon(minutes=30)}
+    ).json()
+    done = record(planned["id"], url="https://x.com/Institute/status/10").json()
+    assert done["status"] == "published" and [t["platform"] for t in done["targets"]] == ["x"]
+    asyncio.run(publishing.tick(settings))
+    assert network.count("createRecord") == 0
+
+    # The app made none of these, so it neither asks the network about them nor deletes there.
+    checked = client.post(f"/api/posts/{draft['id']}/sync").json()
+    assert checked["checked"] == 0 and checked["post"]["status"] == "published"
+    assert client.delete(f"/api/posts/{draft['id']}").status_code == 200
+    assert network.count("deleteRecord") == 0
+    gone = [p for p in client.get("/api/posts").json() if p["id"] == draft["id"]][0]
+    assert gone["status"] == "archived"
+    assert record(draft["id"], url="https://x.com/Institute/status/11").status_code == 409
+
+
+def test_a_post_that_was_never_planned_is_added_as_out_and_its_account_is_told_from_the_link(client):
+    def add(handle: str) -> str:
+        return client.post("/api/accounts/manual", json={"platform": "x", "handle": handle}).json()["id"]
+
+    first, second = add("@Institute"), add("@InstituteNews")
+    home = campaign(client)
+
+    def record(**body):
+        return client.post("/api/posts/posted", json=body)
+
+    assert record(url="https://x.com/InstituteNews/status/1").status_code == 400  # what was it?
+    out = record(url="https://x.com/InstituteNews/status/1", text="We are hiring", campaign_id=home["id"])
+    assert out.status_code == 200, out.text
+    out = out.json()
+    assert out["status"] == "published" and out["campaign"]["id"] == home["id"]
+    assert [t["account_id"] for t in out["targets"]] == [second]
+
+    # A link that names neither account: the choices are listed, and one can be given.
+    unclear = record(url="https://x.com/i/status/2", brief="Photo from the march")
+    assert unclear.status_code == 400 and first in unclear.json()["detail"]
+    chosen = record(url="https://x.com/i/status/2", brief="Photo from the march", account_id=first).json()
+    assert [t["account_id"] for t in chosen["targets"]] == [first] and chosen["text"] == ""
+    wrong = record(url="https://bsky.app/profile/a.example/post/1", text="Hello", account_id=first)
+    assert wrong.status_code == 400
+    assert len(client.get("/api/posts").json()) == 2  # a refused record leaves nothing behind

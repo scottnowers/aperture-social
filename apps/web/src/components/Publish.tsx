@@ -16,6 +16,7 @@ import {
   type Target,
 } from '@/lib/api';
 import { Links } from './Links';
+import { Posted } from './Posted';
 import { Badge, CampaignTag, Owner, useApp } from './Shell';
 
 const IN_FLIGHT = new Set(['publishing', 'queued', 'pending', 'needs_reconcile']);
@@ -86,6 +87,8 @@ function Compose({
     new Set(editing?.targets.map((t) => t.account_id) || []),
   );
   const picker = useRef<HTMLInputElement>(null);
+  // Recording the link of a post that was already made by hand.
+  const [already, setAlready] = useState(false);
 
   const preview = useMemo(() => (file ? URL.createObjectURL(file) : null), [file]);
   useEffect(() => () => void (preview && URL.revokeObjectURL(preview)), [preview]);
@@ -165,11 +168,16 @@ function Compose({
           ? `Post scheduled for ${new Date(post.scheduled_at).toLocaleString()}.`
           : 'Post submitted for publishing.',
     );
+    await finish();
+  };
+
+  const finish = async () => {
     setText('');
     setBrief('');
     setAssignee('');
     setWhen('');
     setChosen(new Set());
+    setAlready(false);
     clearImage();
     await onSent();
     if (editing) router.replace('/publish');
@@ -332,10 +340,34 @@ function Compose({
         <button type="button" onClick={(e) => guard(e.currentTarget, send(true))}>
           {trimmed || !brief.trim() ? 'Save draft' : 'Plan for later'}
         </button>
+        {!already && (
+          <button
+            type="button"
+            title="You already posted it yourself: record its link. Nothing is sent."
+            onClick={() => setAlready(true)}
+          >
+            Already posted
+          </button>
+        )}
         <span className={'count' + (length > limit ? ' over' : '')}>
           {Number.isFinite(limit) ? `${length} / ${limit}` : `${length}`}
         </span>
       </div>
+      {already && (
+        <>
+          <Posted
+            postId={editing?.id}
+            fields={() => ({ text: trimmed, brief, campaign_id: campaign || null })}
+            onCancel={() => setAlready(false)}
+            onDone={finish}
+          />
+          <p className="hint">
+            For a post you made on the network yourself. It is recorded as out on the account the
+            link is on, at the time you give; nothing is sent, and any other accounts chosen above
+            are left off.
+          </p>
+        </>
+      )}
     </section>
   );
 }
@@ -402,6 +434,7 @@ function TargetLine({
         <span className="handle">{t.handle}</span>
         {t.owner_id && <Owner ownerId={t.owner_id} />}
         <Badge status={['scheduled', 'draft', 'stub'].includes(post.status) ? post.status : t.status} />
+        {t.by_hand && t.status === 'published' && <span className="badge plain">by hand</span>}
         {t.url && t.status === 'published' && (
           <a href={t.url} target="_blank" rel="noopener">
             View
@@ -455,7 +488,7 @@ function Actions({ post: p, reload }: { post: Post; reload: () => Promise<void> 
     }
     await remove();
     notify(
-      p.targets.some((t) => t.manual && t.status === 'published')
+      p.targets.some((t) => t.by_hand && t.status === 'published')
         ? 'Archived here and removed where the app could. A post made by hand must be taken down on its network.'
         : 'Removed from the networks. The post is archived here.',
     );

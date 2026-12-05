@@ -116,12 +116,17 @@ def next_actions(post: dict, user: User) -> list[dict]:
             return cannot("schedule_post", "Choose its accounts first, with write_post.")
         return can("schedule_post") if allowed else cannot("schedule_post", NOT_ALLOWED)
 
+    already = can(
+        "record_posted",
+        "Only if a person has already posted it themselves: give this post_id and the "
+        "link. It becomes published; nothing is sent.",
+    )
     if step == "to write":
-        return [can("write_post", "Give it its words. It becomes a draft.")]
+        return [can("write_post", "Give it its words. It becomes a draft."), already]
     if step == "to finish":
-        return [can("write_post"), can("mark_ready"), schedule()]
+        return [can("write_post"), can("mark_ready"), schedule(), already]
     if step == "ready to schedule":
-        return [can("write_post"), can("mark_ready", "ready=false takes it back."), schedule()]
+        return [can("write_post"), can("mark_ready", "ready=false takes it back."), schedule(), already]
     if step in ("scheduled", "to post by hand"):
         out = []
         if post["status"] == "scheduled":
@@ -144,7 +149,7 @@ def next_actions(post: dict, user: User) -> list[dict]:
                         f"record its link (target_id {t['id']}).",
                     )
                 )
-        return out
+        return [*out, already] if step == "scheduled" else out
     if step == "to review":
         return [can("mark_reviewed")]
     return []
@@ -170,7 +175,8 @@ def guide(settings: Settings, user: User, me: dict, accounts: list[dict], voice:
             "read campaigns, the calendar, posts, accounts and people",
             "create and edit campaigns and dated events",
             "plan posts, write and edit drafts, mark them ready, comment",
-            "record the link of a post that was made by hand, and mark a post reviewed",
+            "record the link of a post a person made by hand, at any step before it is out or "
+            "for a post that was never in the plan, and mark a post reviewed",
             "keep the list of partners, add asks of partners to a campaign, move an ask on "
             "as a person reports it, and record the link to what a partner posted",
             *(
@@ -222,6 +228,9 @@ def guide(settings: Settings, user: User, me: dict, accounts: list[dict], voice:
             "adding a partner, look in `list_partners`: use the one that is there.",
             "To add to the plan, `plan_post` with a line on what the post is for and when it "
             "should be ready. Add the words then or later with `write_post`.",
+            "When a person says they have already posted something, do not schedule it: "
+            "`record_posted` with its link (and the post it was, if it is in the plan) lines the "
+            "plan up with what is out.",
             "Write to the limits of the accounts the post names (see networks). A draft may "
             "break them; scheduling is refused until it fits.",
             "Times are ISO 8601 with a time zone, e.g. 2027-06-14T09:00:00-07:00. Dates are YYYY-MM-DD.",

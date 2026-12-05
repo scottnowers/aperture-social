@@ -301,6 +301,8 @@ select:disabled { opacity: .6; }
 .todo .links { display: flex; gap: 12px; flex-wrap: wrap; font-size: 12px; margin-top: 4px; }
 .byhand { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; margin-top: 6px; }
 .byhand input { flex: 1 1 220px; height: 28px; font-size: 12px; }
+.byhand select { flex: 0 1 180px; width: auto; max-width: 180px; height: 28px; padding-top: 0; padding-bottom: 0; font-size: 12px; }
+.byhand input[type="datetime-local"] { flex: 0 0 180px; }
 .todo .meta { flex: none; white-space: nowrap; }
 button.link { height: auto; padding: 0; border: 0; background: none; color: inherit; font: inherit;
   letter-spacing: 0; text-transform: none; cursor: pointer; }

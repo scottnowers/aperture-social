@@ -18,20 +18,13 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import selectinload
 
 from . import db, links, publishing
-from .api import MANUAL_HOSTS, _host, _person, from_this_app, network_identity, person
+from .api import POST_HOSTS, _host, _person, from_this_app, network_identity, person
 from .config import Settings, get_settings
 from .models import Ask, Campaign, Engagement, Link, Partner, PartnerChannel, Post, User
 from .planning import _mine, slugify
 
 router = APIRouter()
 
-# The networks a partner can have a channel on, and the hosts a link to one of
-# their posts may be on. Empty: many servers, so the link is on the channel's own.
-POST_HOSTS: dict[str, tuple[str, ...]] = {
-    "bluesky": ("bsky.app",),
-    "mastodon": (),
-    **{name: hosts for name, hosts in MANUAL_HOSTS.items() if hosts is not None},
-}
 KINDS = {
     "repost": "a repost",
     "quote": "a quote post",

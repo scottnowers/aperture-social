@@ -274,7 +274,8 @@ def test_an_agent_plans_writes_and_marks_ready_but_a_person_schedules(client, ag
 
     planned = call(agents, token, "plan_post", brief="Launch announcement", when=soon(), campaign_id=campaign["id"])
     assert planned["step"] == "to write"
-    assert planned["next"] == [{"tool": "write_post", "allowed": True, "note": "Give it its words. It becomes a draft."}]
+    assert planned["next"][0] == {"tool": "write_post", "allowed": True, "note": "Give it its words. It becomes a draft."}
+    assert [n["tool"] for n in planned["next"]] == ["write_post", "record_posted"]
 
     draft = call(agents, token, "write_post", post_id=planned["id"], text="It starts today.", account_ids=[account])
     assert draft["step"] == "to finish" and draft["text"] == "It starts today."
@@ -321,7 +322,7 @@ def test_an_agent_allowed_to_schedule(client, agents, network):
     assert network.count("createRecord") == 0
     scheduled = call(agents, token, "schedule_post", post_id=post["id"], when=soon())
     assert scheduled["step"] == "scheduled"
-    assert scheduled["next"] == [{"tool": "write_post", "allowed": True}]
+    assert [(n["tool"], n["allowed"]) for n in scheduled["next"]] == [("write_post", True), ("record_posted", True)]
     assert network.count("createRecord") == 0  # not until its time
 
 
@@ -386,3 +387,21 @@ def test_the_calendar_and_bad_input(client, agents):
     # A task is not an event, and an agent has no way to make one.
     task = client.post("/api/items", json={"title": "A task"}).json()
     assert call(agents, token, "update_event", event_id=task["id"], title="x").endswith("No such event")
+
+
+def test_an_agent_records_a_post_a_person_already_made(client, agents):
+    client.post("/api/accounts/manual", json={"platform": "tiktok", "handle": "@institute"})
+    token = connect(client, agents)["access_token"]
+    post = call(agents, token, "plan_post", brief="Clip from the rally")
+    offered = next(n for n in post["next"] if n["tool"] == "record_posted")
+    assert offered["allowed"] and "already posted" in offered["note"]
+
+    link = "https://www.tiktok.com/@institute/video/7300000000000000001"
+    out = call(agents, token, "record_posted", post_id=post["id"], url=link, posted_at="2026-01-05T09:00:00-08:00")
+    assert out["step"] == "to review" and out["when"].startswith("2026-01-05T17:00")
+    assert [(a["handle"], a["by_hand"], a["url"]) for a in out["accounts"]] == [("@institute", True, link)]
+
+    # One that was never in the plan, in a single call.
+    extra = call(agents, token, "record_posted", url=link.replace("001", "002"), text="Behind the scenes")
+    assert extra["step"] == "to review" and extra["id"] != post["id"]
+    assert "words" in call(agents, token, "record_posted", url=link.replace("001", "003"))

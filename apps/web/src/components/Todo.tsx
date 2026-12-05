@@ -15,6 +15,7 @@ import {
 } from '@/lib/api';
 import { AskRow } from './Asks';
 import { ItemDialog, type ItemSeed } from './ItemDialog';
+import { Posted } from './Posted';
 import { Badge, CampaignTag, Net, useApp } from './Shell';
 
 type List = { posts: Post[]; mentions: Comment[]; asks: Ask[] };
@@ -50,6 +51,8 @@ export function Todo({ campaignId }: { campaignId?: string }) {
   const [who, setWho] = useState(campaignId ? 'all' : '');
   const [list, setList] = useState<List | null>(null);
   const [open, setOpen] = useState<{ item: Item } | { seed: ItemSeed } | null>(null);
+  // The post whose link is being recorded: it was already posted by hand.
+  const [recording, setRecording] = useState('');
 
   const reload = useCallback(async () => {
     const query = new URLSearchParams();
@@ -111,7 +114,7 @@ export function Todo({ campaignId }: { campaignId?: string }) {
             <Badge status={s === 'ready' ? 'ready' : s} />
             <div className="what">
               {s === 'review' || s === 'manual' ? (
-                <span className="clip">{p.text}</span>
+                <span className="clip">{p.text || p.brief}</span>
               ) : (
                 <Link className="clip" href={`/publish?post=${p.id}`}>
                   {p.text || p.brief}
@@ -121,6 +124,16 @@ export function Todo({ campaignId }: { campaignId?: string }) {
                 p.targets
                   .filter((t) => t.status === 'manual')
                   .map((t) => <ByHand key={t.id} post={p} target={t} reload={reload} />)}
+              {recording === p.id && (
+                <Posted
+                  postId={p.id}
+                  onCancel={() => setRecording('')}
+                  onDone={async () => {
+                    setRecording('');
+                    await reload();
+                  }}
+                />
+              )}
               {s === 'review' && (
                 <div className="links">
                   {p.targets.map((t) =>
@@ -164,6 +177,16 @@ export function Todo({ campaignId }: { campaignId?: string }) {
                 {p.ready ? 'Not ready' : 'Mark ready'}
               </button>
             )}
+            {(s === 'stub' || s === 'draft' || s === 'ready') && recording !== p.id && (
+              <button
+                className="small"
+                type="button"
+                title="You already posted it yourself: record its link. Nothing is sent."
+                onClick={() => setRecording(p.id)}
+              >
+                Already posted
+              </button>
+            )}
             {s === 'review' && (
               <button
                 className="small"
@@ -193,7 +216,8 @@ export function Todo({ campaignId }: { campaignId?: string }) {
       ))}
       <p className="hint">
         A post moves through here: planned, written, marked ready, then (for a network you post to
-        yourself) posted by hand, and looked at once it is out. Scheduling is done from Publish. A
+        yourself) posted by hand, and looked at once it is out. Scheduling is done from Publish. If
+        you have already posted one yourself, “Already posted” takes its link and nothing is sent. A
         partner you are asking stays here until the link to what they posted is recorded.
       </p>
       <ItemDialog open={open} onClose={() => setOpen(null)} onSaved={reload} />

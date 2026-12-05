@@ -119,6 +119,8 @@ export type Target = {
   owner_id: string | null;
   /** On an account posted to by hand; status `manual` means it is waiting for that. */
   manual: boolean;
+  /** Recorded from a link to a post a person made themselves: the app did not send it. */
+  by_hand: boolean;
   status: string;
   url: string | null;
   error: string | null;
