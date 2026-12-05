@@ -52,6 +52,7 @@ Bluesky is proven in use. X, Instagram and Facebook are tested against stand-ins
 
 - **Sign-in:** an app password the person creates in Bluesky's settings. AT Protocol OAuth needs Bluesky's servers to fetch a document from the app's hostname without signing in, which IAP prevents.
 - **Sessions are refreshed, not recreated:** creating one is limited to 30 per 5 minutes and 300 per day.
+- **Link previews are sent with the post:** Bluesky builds no card for a link; the sender supplies the title, description and picture. The app reads them from the first link's page when the post goes out. A page or picture that cannot be read leaves a plain link and never stops the post. A post with its own image shows that image, not a card.
 
 ### Mastodon
 

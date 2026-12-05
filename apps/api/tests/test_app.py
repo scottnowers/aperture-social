@@ -9,7 +9,7 @@ import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
 
-from aperture_social_api import auth, db, ops, publishing
+from aperture_social_api import auth, db, links, ops, publishing
 from aperture_social_api.config import Settings
 from aperture_social_api.main import create_app
 from aperture_social_api.platforms import bluesky, net
@@ -193,6 +193,77 @@ def test_publish_now_posts_once_with_a_link_facet(client, network):
     facet = sent["record"]["facets"][0]
     assert facet["features"][0]["uri"] == "https://example.org/a"  # trailing full stop left out
     assert (facet["index"]["byteStart"], facet["index"]["byteEnd"]) == (5, 26)
+
+
+PAGE = (
+    b'<html><head><title>Plain title</title><meta property="og:title" content="Spring drive &amp; fair">'
+    b'<meta property="og:description" content="Join us."><meta property="og:image" content="/card.png">'
+    b"</head><body>hello</body></html>"
+)
+
+
+def sent_record(network) -> dict:
+    return json.loads([r for r in network.requests if "createRecord" in str(r.url)][0].content)["record"]
+
+
+def test_a_bluesky_post_with_a_link_carries_its_preview_card_and_picture(client, network):
+    account = connect_bluesky(client, network)
+    network.routes["createRecord"] = httpx.Response(200, json={"uri": "at://x", "cid": "c"})
+    network.routes["uploadBlob"] = httpx.Response(200, json={"blob": {"ref": "thumb1"}})
+    # A short link first, as the install's own links are: it leads on to the page.
+    network.routes["go.example.org/spring"] = httpx.Response(302, headers={"location": "https://example.org/drive"})
+    network.routes["example.org/drive"] = httpx.Response(200, headers={"content-type": "text/html; charset=utf-8"}, content=PAGE)
+    network.routes["example.org/card.png"] = httpx.Response(200, headers={"content-type": "image/png"}, content=b"\x89PNG")
+
+    post = client.post(
+        "/api/posts", json={"text": "Come along: https://go.example.org/spring", "account_ids": [account]}
+    ).json()
+
+    assert post["status"] == "published"
+    assert sent_record(network)["embed"] == {
+        "$type": "app.bsky.embed.external",
+        "external": {
+            "uri": "https://go.example.org/spring",  # the link as posted, so its visits are still counted
+            "title": "Spring drive & fair",
+            "description": "Join us.",
+            "thumb": {"ref": "thumb1"},
+        },
+    }
+    upload = [r for r in network.requests if "uploadBlob" in str(r.url)][0]
+    assert upload.headers["content-type"] == "image/png" and upload.content == b"\x89PNG"
+    fetched = [r for r in network.requests if "go.example.org" in str(r.url)][0]
+    assert links.ROBOT.search(fetched.headers["user-agent"])  # not counted as a visit
+
+
+def test_a_link_whose_page_or_picture_cannot_be_read_never_stops_the_post(client, network):
+    account = connect_bluesky(client, network)
+    network.routes["createRecord"] = httpx.Response(200, json={"uri": "at://x", "cid": "c"})
+    network.routes["uploadBlob"] = httpx.Response(200, json={"blob": {"ref": "thumb1"}})
+    network.routes["example.org/drive"] = httpx.Response(200, headers={"content-type": "text/html"}, content=PAGE)
+    network.routes["example.org/card.png"] = httpx.Response(
+        200, headers={"content-type": "image/png"}, content=b"x" * 1_000_001
+    )
+    network.routes["example.org/inside"] = httpx.Response(302, headers={"location": "https://internal.example.org/x"})
+    network.routes["internal.example.org"] = httpx.Response(200, headers={"content-type": "text/html"}, content=PAGE)
+    network.routes["example.org/down"] = httpx.ConnectError("down")
+
+    def embed(text: str) -> dict | None:
+        network.requests.clear()
+        post = client.post("/api/posts", json={"text": text, "account_ids": [account]}).json()
+        assert post["status"] == "published"
+        return sent_record(network).get("embed")
+
+    # A picture too large for Bluesky: the card goes without it.
+    assert embed("See https://example.org/drive") == {
+        "$type": "app.bsky.embed.external",
+        "external": {"uri": "https://example.org/drive", "title": "Spring drive & fair", "description": "Join us."},
+    }
+    assert network.count("uploadBlob") == 0
+    # A page that leads into the private network is not followed.
+    assert embed("See https://example.org/inside") is None
+    assert network.count("internal.example.org") == 0
+    assert embed("See https://example.org/down") is None
+    assert embed("See https://example.org/missing") is None
 
 
 def test_scheduled_post_waits_for_its_time_and_can_be_cancelled(client, network, settings):

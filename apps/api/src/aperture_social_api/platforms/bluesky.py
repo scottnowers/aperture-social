@@ -11,6 +11,7 @@ from datetime import UTC, datetime
 
 import httpx
 
+from . import preview
 from .base import (
     AccountContext,
     AmbiguousError,
@@ -164,6 +165,24 @@ class BlueskyAdapter:
                 "$type": "app.bsky.embed.images",
                 "images": [{"alt": post.image.alt, "image": uploaded.json()["blob"]}],
             }
+        elif facets:
+            # Bluesky builds no preview for a link: the sender supplies it. A
+            # page that cannot be read leaves a plain link, never a failed post.
+            link = facets[0]["features"][0]["uri"]
+            if found := await preview.card(http, link, self.max_image_bytes):
+                external: dict = {"uri": link, "title": found.title, "description": found.description}
+                if found.image:
+                    try:
+                        thumb = await http.post(
+                            f"{account.service_url}/xrpc/com.atproto.repo.uploadBlob",
+                            headers={"Authorization": f"Bearer {token}", "Content-Type": found.image_type},
+                            content=found.image,
+                        )
+                        if thumb.is_success:
+                            external["thumb"] = thumb.json()["blob"]
+                    except (httpx.HTTPError, KeyError, ValueError):
+                        pass
+                record["embed"] = {"$type": "app.bsky.embed.external", "external": external}
 
         # The record key is ours and fixed before the first attempt, so a
         # repeat can only ever collide with the first, never add a second post.
