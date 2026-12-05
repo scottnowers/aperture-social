@@ -1,11 +1,15 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { call, downloadQrPng, NETWORKS, networkName, type LinkDetail, type ShortLink } from '@/lib/api';
+import { call, downloadQrPng, NETWORKS, networkName, qrPng, qrSvg, saveAs, type LinkDetail, type ShortLink } from '@/lib/api';
+import { zip, type ZipEntry } from '@/lib/zip';
 import { CampaignTag, Icon, Net, useApp } from './Shell';
 
 const CHANNELS = [...Object.keys(NETWORKS), 'print', 'email', 'other'];
 const channelName = (c: string) => (NETWORKS[c] ? networkName(c) : c);
+
+/** One CSV cell. A spreadsheet runs a cell that starts like a formula, so those are quoted off. */
+const cell = (value: string) => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
 
 /**
  * Measured short links: an address on the install's own domain that counts
@@ -15,6 +19,7 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
   const { status, guard, notify, campaigns } = useApp();
   const [links, setLinks] = useState<ShortLink[] | null>(null);
   const [open, setOpen] = useState<LinkDetail | null>(null);
+  const [picked, setPicked] = useState<Set<string>>(new Set());
   const [form, setForm] = useState({ destination: '', label: '', campaign: campaignId || '', channel: '', slug: '' });
   const host = (status?.links_url || '').replace(/^https?:\/\//, '');
   const scoped = !!(campaignId || postId);
@@ -61,6 +66,38 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
   };
   const toggle = (l: ShortLink) => async () =>
     setOpen(open?.id === l.id ? null : await call<LinkDetail>('GET', `/api/links/${l.id}`));
+
+  // Only links still on the list count, so one archived since it was ticked is not exported.
+  const chosen = (links || []).filter((l) => picked.has(l.id));
+  const pick = (id: string, on: boolean) => {
+    const next = new Set(picked);
+    if (on) next.add(id);
+    else next.delete(id);
+    setPicked(next);
+  };
+  /** One zip to hand to a designer or a partner: the addresses as a sheet, and each code as SVG and PNG. */
+  const exportChosen = async () => {
+    const rows = [['What it is for', 'Short link', 'Leads to', 'Used on', 'Campaign', 'QR for print', 'QR for screens']];
+    const files: ZipEntry[] = [];
+    for (const l of chosen) {
+      const svg = await qrSvg(`/api/links/${l.id}/qr`);
+      files.push({ name: `qr/${l.slug}.svg`, data: svg });
+      files.push({ name: `qr/${l.slug}.png`, data: new Uint8Array(await (await qrPng(svg)).arrayBuffer()) });
+      rows.push([
+        l.label || l.slug,
+        l.url,
+        l.destination,
+        l.channel ? channelName(l.channel) : '',
+        l.campaign?.name || '',
+        `qr/${l.slug}.svg`,
+        `qr/${l.slug}.png`,
+      ]);
+    }
+    // The mark at the start tells a spreadsheet the sheet is UTF-8.
+    const sheet = '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
+    saveAs(zip([{ name: 'links.csv', data: sheet }, ...files]), `links-${new Date().toISOString().slice(0, 10)}.zip`);
+    notify(`${chosen.length === 1 ? '1 link' : `${chosen.length} links`} exported with ${chosen.length === 1 ? 'its QR code' : 'their QR codes'}.`);
+  };
 
   return (
     <section className="card wide">
@@ -143,10 +180,36 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
 
       {links && !links.length && <p className="empty">&gt; no links yet.</p>}
       {links && links.length > 0 && (
+        <div className="row export">
+          <button
+            className="small"
+            type="button"
+            disabled={!chosen.length}
+            onClick={(e) => guard(e.currentTarget, exportChosen)}
+          >
+            <Icon name="download" /> {chosen.length ? `Export ${chosen.length} selected` : 'Export selected'}
+          </button>
+          <span className="meta">
+            tick links to hand them over as one zip: a sheet of the addresses, and each QR code as SVG and PNG
+          </span>
+        </div>
+      )}
+      {links && links.length > 0 && (
         <div className="scroll">
           <table className="links">
             <thead>
               <tr>
+                <th className="tick">
+                  <input
+                    type="checkbox"
+                    aria-label="Select every link"
+                    checked={chosen.length === links.length}
+                    ref={(box) => {
+                      if (box) box.indeterminate = chosen.length > 0 && chosen.length < links.length;
+                    }}
+                    onChange={(e) => setPicked(new Set(e.target.checked ? links.map((l) => l.id) : []))}
+                  />
+                </th>
                 <th>Link</th>
                 <th>Leads to</th>
                 <th>Used on</th>
@@ -161,6 +224,14 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
               {links.map((l) => (
                 <Fragment key={l.id}>
                   <tr>
+                    <td className="tick">
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${l.label || l.slug}`}
+                        checked={picked.has(l.id)}
+                        onChange={(e) => pick(l.id, e.target.checked)}
+                      />
+                    </td>
                     <td>
                       <b>{l.label || l.slug}</b>
                       <div className="handle">{l.url.replace(/^https?:\/\//, '')}</div>
@@ -190,7 +261,7 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
                   </tr>
                   {open?.id === l.id && (
                     <tr className="detail">
-                      <td colSpan={scoped ? 7 : 8}>
+                      <td colSpan={scoped ? 8 : 9}>
                         <div className="linkdetail">
                           <div className="qr">
                             {/* The code is drawn by the API; this is the same file the buttons download. */}

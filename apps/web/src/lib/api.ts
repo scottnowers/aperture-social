@@ -357,14 +357,29 @@ export async function upload(file: File): Promise<{ id: string }> {
   return answer(res, 'Upload');
 }
 
+/** Hands a file made in the page to the browser to save. */
+export function saveAs(blob: Blob, name: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = name;
+  link.click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+/** A QR code's SVG, as the API draws it: with the team's mark if it has one. */
+export async function qrSvg(svgPath: string): Promise<string> {
+  const res = await fetch(svgPath);
+  if (!res.ok) throw new Error('Could not draw the QR code');
+  return res.text();
+}
+
 /**
  * A QR code as a PNG, made here from its SVG so it carries the team's mark:
  * the API's own PNG is always plain.
  */
-export async function downloadQrPng(svgPath: string, name: string): Promise<void> {
-  const res = await fetch(svgPath);
-  if (!res.ok) throw new Error('Could not draw the QR code');
-  const source = URL.createObjectURL(new Blob([await res.text()], { type: 'image/svg+xml' }));
+export async function qrPng(svg: string): Promise<Blob> {
+  const source = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
   try {
     const image = new Image();
     await new Promise<void>((done, failed) => {
@@ -379,13 +394,16 @@ export async function downloadQrPng(svgPath: string, name: string): Promise<void
     pen.fillRect(0, 0, 1200, 1200);
     pen.imageSmoothingEnabled = false;
     pen.drawImage(image, 0, 0, 1200, 1200);
-    const link = document.createElement('a');
-    link.href = canvas.toDataURL('image/png');
-    link.download = name;
-    link.click();
+    return await new Promise<Blob>((done, failed) =>
+      canvas.toBlob((made) => (made ? done(made) : failed(new Error('Could not draw the QR code'))), 'image/png'),
+    );
   } finally {
     URL.revokeObjectURL(source);
   }
+}
+
+export async function downloadQrPng(svgPath: string, name: string): Promise<void> {
+  saveAs(await qrPng(await qrSvg(svgPath)), name);
 }
 
 const LINK = /https?:\/\/\S+/g;

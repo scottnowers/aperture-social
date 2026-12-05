@@ -376,6 +376,10 @@ table.links td.clip { max-width: 320px; overflow: hidden; text-overflow: ellipsi
 table.links td.acts { white-space: nowrap; text-align: right; }
 table.links td.acts button .ms { font-size: 16px; width: 16px; height: 16px; vertical-align: -3px; }
 table.links tr.detail td { background: var(--bg); }
+table.links .tick { width: 1%; padding-right: 0; }
+table.links .tick input { width: 18px; height: 18px; margin: 0; padding: 0; display: block; }
+.row.export { align-items: center; margin: 12px 0 4px; }
+.row.export button .ms { font-size: 16px; width: 16px; height: 16px; vertical-align: -3px; }
 .linkdetail { display: flex; gap: 24px; flex-wrap: wrap; align-items: flex-start; }
 .linkdetail > div { min-width: 180px; }
 .linkdetail .label { margin: 0 0 4px; }
