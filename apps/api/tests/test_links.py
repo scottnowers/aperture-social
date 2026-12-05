@@ -2,7 +2,9 @@
 
 import asyncio
 import dataclasses
+import re
 import uuid
+from xml.etree import ElementTree as ET
 from datetime import timedelta
 
 import pytest
@@ -189,6 +191,75 @@ def test_the_qr_code_draws_the_short_address(client, settings):
     bare = TestClient(create_app(dataclasses.replace(settings, links_url="")), headers=client.headers)
     assert bare.post("/api/links", json={"destination": "https://example.org"}).status_code == 404
     assert bare.get(f"/api/links/{link['id']}/qr").status_code == 404
+
+
+MARK = """<?xml version="1.0"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" viewBox="0 0 100 100" onload="alert(1)">
+  <title>Our mark</title>
+  <defs><clipPath id="c"><circle cx="50" cy="50" r="44"/></clipPath></defs>
+  <circle cx="50" cy="50" r="46" fill="#fff" stroke="#000" stroke-width="4" onclick="alert(2)"/>
+  <g clip-path="url(#c)"><polygon points="46,80 46,42 57,21 68,42 68,80" fill="url(https://example.org/x.svg#p)"/></g>
+</svg>"""
+
+
+def test_a_team_puts_its_own_mark_in_the_middle_of_its_qr_codes(client):
+    link = make(client, slug="mhw")
+    plain = client.get(f"/api/links/{link['id']}/qr").text
+    assert client.get("/api/qr-mark").json()["svg"] is None
+
+    saved = client.put("/api/qr-mark", json={"svg": MARK, "size": 0.3, "pad": "round"}).json()
+    assert (saved["size"], saved["pad"]) == (0.3, "round")
+    # Only shapes are kept: nothing that runs, and nothing fetched from elsewhere.
+    kept = saved["svg"]
+    assert "<polygon" in kept and 'clip-path="url(#c)"' in kept and 'viewBox="0 0 100 100"' in kept
+    for gone in ("onload", "onclick", "alert", "example.org", "title", "xlink"):
+        assert gone not in kept
+
+    code = client.get(f"/api/links/{link['id']}/qr")
+    assert code.headers["content-type"].startswith("image/svg+xml")
+    assert "default-src 'none'" in code.headers["content-security-policy"]
+    assert "<polygon" in code.text and code.text != plain
+    # Squares under the mark are left out, at the highest error correction to make up for it.
+    squares = ET.fromstring(code.text)
+    side = int(squares.get("viewBox").split()[2])
+    assert int(squares.get("width")) > int(ET.fromstring(plain).get("width"))
+    runs = [(int(x), int(y), int(w)) for x, y, w in re.findall(r"M(\d+) (\d+)h(\d+)", squares[0].get("d"))]
+    assert runs and not any(y == side // 2 and x <= side // 2 < x + w for x, y, w in runs)
+    inner = squares[1]
+    assert abs(float(inner.get("x")) + float(inner.get("width")) / 2 - side / 2) < 0.01
+    assert 0.25 * (side - 8) < float(inner.get("width")) <= 0.3 * (side - 8) + 0.01
+
+    assert client.get(f"/api/links/{link['id']}/qr?plain=true").text == plain
+    assert client.get(f"/api/links/{link['id']}/qr?format=png").content.startswith(b"\x89PNG")
+    assert "<polygon" in client.get("/api/qr-mark/preview").text
+
+    # Its size and edge change without sending the file again.
+    assert client.put("/api/qr-mark", json={"size": 0.2, "pad": "square"}).json()["svg"] == kept
+    assert client.put("/api/qr-mark", json={"svg": MARK, "size": 0.9}).status_code == 422
+
+    assert client.delete("/api/qr-mark").json()["svg"] is None
+    assert client.get(f"/api/links/{link['id']}/qr").text == plain
+    assert client.put("/api/qr-mark", json={"size": 0.2}).status_code == 400
+
+
+@pytest.mark.parametrize(
+    ("svg", "said"),
+    [
+        ("hello", "not a readable SVG"),
+        ("<html xmlns='http://www.w3.org/1999/xhtml'/>", "not an SVG"),
+        ("<svg xmlns='http://www.w3.org/2000/svg'><rect width='1' height='1'/></svg>", "viewBox"),
+        ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><script>alert(1)</script></svg>", "<script>"),
+        ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><image href='https://example.org/a.png'/></svg>", "<image>"),
+        ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><text>Hi</text></svg>", "outlines"),
+        ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 10 10'><g/></svg>", "no shapes"),
+        ("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 10'><rect width='1' height='1'/></svg>", "four times"),
+        ("<!DOCTYPE svg [<!ENTITY a 'b'>]><svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 1 1'><rect/></svg>", "DOCTYPE"),
+    ],
+)
+def test_a_mark_that_is_not_plain_shapes_is_refused_with_what_to_change(client, svg, said):
+    refused = client.put("/api/qr-mark", json={"svg": svg})
+    assert refused.status_code == 400 and said in refused.json()["detail"]
+    assert client.get("/api/qr-mark").json()["svg"] is None
 
 
 def test_an_agent_makes_and_reads_links(client, settings, go):

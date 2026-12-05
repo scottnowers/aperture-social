@@ -1,9 +1,11 @@
 import { Links } from '@/components/Links';
+import { QrMark } from '@/components/QrMark';
 
 export default function Page() {
   return (
     <>
       <Links />
+      <QrMark />
       <section className="card wide">
         <div className="bar">
           <h2>Files</h2>

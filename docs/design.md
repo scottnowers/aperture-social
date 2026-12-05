@@ -34,6 +34,8 @@ A planner and publisher for a small team's social media: campaigns, a shared cal
 
 **Links count visits without identifying visitors.** A visit records the time, the referring hostname, the kind of device and a hash made with a secret that is deleted after two days. No cookie is set and no address is stored. Single visits are kept 30 days, then only daily totals.
 
+**A team's mark on its QR codes is plain shapes only.** A team may give one SVG to sit in the middle of its codes. An SVG can carry scripts and load other files, and the code is served from the app's own address, so only shapes are kept and anything else is refused with what to change. The squares under the mark are left out and the code is made at the highest error correction to make up for it, with the hole held under 15% of the code. The app carries no drawing library, so the page makes the PNG from the SVG; the API's own PNG is plain.
+
 ## What each network needs
 
 | Network | Installer setup | Review gate | Cost | Posting |

@@ -381,6 +381,8 @@ table.links tr.detail td { background: var(--bg); }
 .linkdetail .label { margin: 0 0 4px; }
 .linkdetail .label + .line, .linkdetail .line + .label { margin-top: 4px; }
 .linkdetail button { margin-top: 12px; }
+.qrmark { max-width: 360px; }
+.qrmark input[type="range"] { width: 100%; padding: 0; }
 .qr img { display: block; background: #fff; padding: 6px; border: 1px solid var(--border); margin-bottom: 8px; }
 table.mini { width: auto; }
 table.mini td { padding: 2px 12px 2px 0; border: 0; font-size: 12px; }

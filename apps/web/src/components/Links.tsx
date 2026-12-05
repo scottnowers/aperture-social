@@ -1,7 +1,7 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { call, NETWORKS, networkName, type LinkDetail, type ShortLink } from '@/lib/api';
+import { call, downloadQrPng, NETWORKS, networkName, type LinkDetail, type ShortLink } from '@/lib/api';
 import { CampaignTag, Icon, Net, useApp } from './Shell';
 
 const CHANNELS = [...Object.keys(NETWORKS), 'print', 'email', 'other'];
@@ -199,9 +199,13 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
                               <a className="button small" href={`/api/links/${l.id}/qr`} download={`${l.slug}.svg`}>
                                 SVG for print
                               </a>{' '}
-                              <a className="button small" href={`/api/links/${l.id}/qr?format=png`} download={`${l.slug}.png`}>
+                              <button
+                                className="small"
+                                type="button"
+                                onClick={(e) => guard(e.currentTarget, () => downloadQrPng(`/api/links/${l.id}/qr`, `${l.slug}.png`))}
+                              >
                                 PNG for screens
-                              </a>
+                              </button>
                             </div>
                           </div>
                           <div>

@@ -8,6 +8,7 @@ from sqlalchemy import (
     Boolean,
     Date,
     DateTime,
+    Float,
     ForeignKey,
     Index,
     Integer,
@@ -50,6 +51,12 @@ class Workspace(Base):
     voice: Mapped[str] = mapped_column(Text, default="", server_default="")
     voice_updated_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True))
     voice_updated_by: Mapped[uuid.UUID | None] = mapped_column(ForeignKey("users.id"))
+    # The team's own mark for the middle of its QR codes: an SVG of plain
+    # shapes, already cleaned (see qr.py). Empty: codes are plain.
+    qr_mark: Mapped[str] = mapped_column(Text, default="", server_default="")
+    # Its longer side as a share of the code's, and the white around it.
+    qr_mark_size: Mapped[float] = mapped_column(Float, default=0.24, server_default="0.24")
+    qr_mark_pad: Mapped[str] = mapped_column(String(10), default="round", server_default="round")
 
 
 class User(Base):

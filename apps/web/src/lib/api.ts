@@ -37,6 +37,15 @@ export type VoiceGuide = {
   updated_by: Person | null;
 };
 
+/** The team's own mark for the middle of its QR codes. `svg` is null when there is none. */
+export type QrMarkSetting = {
+  svg: string | null;
+  /** Its longer side as a share of the code's width. */
+  size: number;
+  pad: string;
+  sizes: { smallest: number; largest: number };
+};
+
 /** A measured short link. A QR code is one of these, drawn. */
 export type ShortLink = {
   id: string;
@@ -346,6 +355,37 @@ export async function upload(file: File): Promise<{ id: string }> {
     body: file,
   });
   return answer(res, 'Upload');
+}
+
+/**
+ * A QR code as a PNG, made here from its SVG so it carries the team's mark:
+ * the API's own PNG is always plain.
+ */
+export async function downloadQrPng(svgPath: string, name: string): Promise<void> {
+  const res = await fetch(svgPath);
+  if (!res.ok) throw new Error('Could not draw the QR code');
+  const source = URL.createObjectURL(new Blob([await res.text()], { type: 'image/svg+xml' }));
+  try {
+    const image = new Image();
+    await new Promise<void>((done, failed) => {
+      image.onload = () => done();
+      image.onerror = () => failed(new Error('Could not draw the QR code'));
+      image.src = source;
+    });
+    const canvas = document.createElement('canvas');
+    canvas.width = canvas.height = 1200;
+    const pen = canvas.getContext('2d')!;
+    pen.fillStyle = '#fff';
+    pen.fillRect(0, 0, 1200, 1200);
+    pen.imageSmoothingEnabled = false;
+    pen.drawImage(image, 0, 0, 1200, 1200);
+    const link = document.createElement('a');
+    link.href = canvas.toDataURL('image/png');
+    link.download = name;
+    link.click();
+  } finally {
+    URL.revokeObjectURL(source);
+  }
 }
 
 const LINK = /https?:\/\/\S+/g;

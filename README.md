@@ -101,6 +101,7 @@ That creates a public Cloud Run service on the name that only redirects. Create 
 - **What is not counted.** Link-preview fetches from the networks and other programs are sent on to the destination and left out of the numbers.
 - **Tracking parameters.** The destination gets `utm_source`, `utm_medium` and `utm_campaign` from the link's channel and campaign, unless it already carries them.
 - **QR codes.** SVG for print and PNG for screens, from the link's detail row.
+- **Your mark in the middle.** On Assets, give one SVG of plain shapes and it is drawn in the centre of every code made from then on, at the highest error correction. Print such a code at least 3 cm wide and scan a printed copy before a print run. Codes already printed are not affected.
 
 ## How publishing works
 

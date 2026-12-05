@@ -24,7 +24,20 @@ const nextConfig: NextConfig = {
   outputFileTracingRoot: __dirname,
   poweredByHeader: false,
   async headers() {
-    return [{ source: '/:path*', headers: securityHeaders }];
+    return [
+      { source: '/:path*', headers: securityHeaders },
+      // A QR code is an SVG that may hold a mark a person uploaded, and a browser
+      // can open it on its own: nothing in it may run or load. Later rules win.
+      ...['/api/links/:id/qr', '/api/qr-mark/preview'].map((source) => ({
+        source,
+        headers: [
+          {
+            key: 'Content-Security-Policy',
+            value: "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+          },
+        ],
+      })),
+    ];
   },
 };
 

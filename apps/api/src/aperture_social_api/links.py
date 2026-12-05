@@ -15,14 +15,12 @@ clicks after thirty, leaving daily totals.
 """
 
 import hashlib
-import io
 import re
 import secrets
 import uuid
 from datetime import UTC, date, datetime, timedelta
 from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
-import segno
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import HTMLResponse, PlainTextResponse, RedirectResponse, Response
 from pydantic import BaseModel, Field
@@ -31,10 +29,10 @@ from sqlalchemy.dialects.postgresql import insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
-from . import db, publishing
+from . import db, publishing, qr
 from .api import MANUAL_HOSTS, from_this_app, person
 from .config import Settings, get_settings
-from .models import Ask, Campaign, Click, Link, LinkDay, LinkSalt, Post, PostTarget, User
+from .models import Ask, Campaign, Click, Link, LinkDay, LinkSalt, Post, PostTarget, User, Workspace
 from .platforms import ADAPTERS
 
 KEEP_CLICKS = timedelta(days=30)
@@ -435,28 +433,103 @@ async def update_link(
         return _link(settings, link, counts[link.id])
 
 
+# --- QR codes -----------------------------------------------------------------
+# One mark for the whole team, drawn in the middle of every code. People set it;
+# a code already printed is not changed by it, only what is drawn from then on.
+
+# The code is a file a browser may open on its own: nothing in it may run or load.
+_QR_HEADERS = {
+    "Cache-Control": "private, no-cache",
+    "X-Content-Type-Options": "nosniff",
+    "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+}
+
+
+def _mark(workspace: Workspace) -> dict:
+    return {
+        "svg": workspace.qr_mark or None,
+        "size": workspace.qr_mark_size,
+        "pad": workspace.qr_mark_pad,
+        "sizes": {"smallest": qr.SIZES[0], "largest": qr.SIZES[1]},
+    }
+
+
+def _draw(text: str, workspace: Workspace, kind: str, plain: bool) -> Response:
+    # A picture of the mark needs a drawing library the app does not carry, so
+    # with a mark the PNG is made from the SVG by the page, and this one is plain.
+    if kind == "svg" and workspace.qr_mark and not plain:
+        drawn = qr.marked(text, workspace.qr_mark, workspace.qr_mark_size, workspace.qr_mark_pad)
+    else:
+        drawn = qr.plain(text, kind)
+    return Response(
+        drawn, media_type="image/svg+xml" if kind == "svg" else "image/png", headers=_QR_HEADERS
+    )
+
+
+@signed_in.get("/api/qr-mark")
+async def get_qr_mark(user: User = Depends(person), settings: Settings = Depends(get_settings)) -> dict:
+    async with db.session(settings) as s:
+        return _mark(await s.get(Workspace, user.workspace_id))
+
+
+class QrMarkIn(BaseModel):
+    # Left out: the mark already saved is kept, and only its size or edge changes.
+    svg: str | None = Field(default=None, max_length=qr.MAX_MARK * 2)
+    size: float = Field(default=qr.DEFAULT_SIZE, ge=qr.SIZES[0], le=qr.SIZES[1])
+    pad: str = Field(default="round", pattern="^(round|square)$")
+
+
+@signed_in.put("/api/qr-mark", dependencies=[Depends(from_this_app)])
+async def set_qr_mark(
+    body: QrMarkIn, user: User = Depends(person), settings: Settings = Depends(get_settings)
+) -> dict:
+    """The team's mark for the middle of its QR codes: an SVG of plain shapes."""
+    async with db.session(settings) as s:
+        workspace = await s.get(Workspace, user.workspace_id, with_for_update=True)
+        if body.svg is not None:
+            try:
+                workspace.qr_mark = qr.clean_mark(body.svg)
+            except qr.BadMark as exc:
+                raise HTTPException(400, str(exc)) from exc
+        elif not workspace.qr_mark:
+            raise HTTPException(400, "Give the mark as an SVG file")
+        workspace.qr_mark_size, workspace.qr_mark_pad = body.size, body.pad
+        return _mark(workspace)
+
+
+@signed_in.delete("/api/qr-mark", dependencies=[Depends(from_this_app)])
+async def remove_qr_mark(user: User = Depends(person), settings: Settings = Depends(get_settings)) -> dict:
+    async with db.session(settings) as s:
+        workspace = await s.get(Workspace, user.workspace_id, with_for_update=True)
+        workspace.qr_mark = ""
+        return _mark(workspace)
+
+
+@signed_in.get("/api/qr-mark/preview")
+async def preview_qr_mark(
+    user: User = Depends(person), settings: Settings = Depends(get_settings)
+) -> Response:
+    """What the team's codes look like now, on an address that leads nowhere."""
+    _need_links(settings)
+    async with db.session(settings) as s:
+        workspace = await s.get(Workspace, user.workspace_id)
+    return _draw(short_url(settings, "example"), workspace, "svg", plain=False)
+
+
 @signed_in.get("/api/links/{link_id}/qr")
 async def qr_code(
     link_id: uuid.UUID,
     format: str = "svg",
+    plain: bool = False,
     user: User = Depends(person),
     settings: Settings = Depends(get_settings),
 ) -> Response:
-    """The link as a QR code: SVG for print, PNG for screens."""
+    """The link as a QR code: SVG for print, PNG for screens. The SVG carries
+    the team's mark in the middle if one is set; `plain` leaves it out."""
     _need_links(settings)
     if format not in ("svg", "png"):
         raise HTTPException(400, "A QR code comes as svg or png")
     async with db.session(settings) as s:
         link = await _mine(s, link_id, user)
-    # Error correction M: survives a creased or partly covered print.
-    code = segno.make(short_url(settings, link.slug), error="m", micro=False)
-    out = io.BytesIO()
-    if format == "svg":
-        code.save(out, kind="svg", scale=10, border=4, xmldecl=False, nl=False)
-    else:
-        code.save(out, kind="png", scale=20, border=4)
-    return Response(
-        out.getvalue(),
-        media_type="image/svg+xml" if format == "svg" else "image/png",
-        headers={"Cache-Control": "private, max-age=3600", "X-Content-Type-Options": "nosniff"},
-    )
+        workspace = await s.get(Workspace, user.workspace_id)
+    return _draw(short_url(settings, link.slug), workspace, format, plain)
