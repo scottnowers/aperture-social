@@ -1,15 +1,12 @@
 'use client';
 
 import { Fragment, useCallback, useEffect, useState } from 'react';
-import { call, downloadQrPng, NETWORKS, networkName, qrPng, qrSvg, saveAs, type LinkDetail, type ShortLink } from '@/lib/api';
-import { zip, type ZipEntry } from '@/lib/zip';
+import { call, downloadQrPng, NETWORKS, networkName, type LinkDetail, type ShortLink } from '@/lib/api';
+import { LinksSheet } from './LinksSheet';
 import { CampaignTag, Icon, Net, useApp } from './Shell';
 
 const CHANNELS = [...Object.keys(NETWORKS), 'print', 'email', 'other'];
 const channelName = (c: string) => (NETWORKS[c] ? networkName(c) : c);
-
-/** One CSV cell. A spreadsheet runs a cell that starts like a formula, so those are quoted off. */
-const cell = (value: string) => `"${(/^[=+\-@\t\r]/.test(value) ? `'${value}` : value).replace(/"/g, '""')}"`;
 
 /**
  * Measured short links: an address on the install's own domain that counts
@@ -20,6 +17,8 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
   const [links, setLinks] = useState<ShortLink[] | null>(null);
   const [open, setOpen] = useState<LinkDetail | null>(null);
   const [picked, setPicked] = useState<Set<string>>(new Set());
+  const [sheet, setSheet] = useState(false);
+  const closeSheet = useCallback(() => setSheet(false), []);
   const [form, setForm] = useState({ destination: '', label: '', campaign: campaignId || '', channel: '', slug: '' });
   const host = (status?.links_url || '').replace(/^https?:\/\//, '');
   const scoped = !!(campaignId || postId);
@@ -67,36 +66,13 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
   const toggle = (l: ShortLink) => async () =>
     setOpen(open?.id === l.id ? null : await call<LinkDetail>('GET', `/api/links/${l.id}`));
 
-  // Only links still on the list count, so one archived since it was ticked is not exported.
+  // Only links still on the list count, so one archived since it was ticked is not shown.
   const chosen = (links || []).filter((l) => picked.has(l.id));
   const pick = (id: string, on: boolean) => {
     const next = new Set(picked);
     if (on) next.add(id);
     else next.delete(id);
     setPicked(next);
-  };
-  /** One zip to hand to a designer or a partner: the addresses as a sheet, and each code as SVG and PNG. */
-  const exportChosen = async () => {
-    const rows = [['What it is for', 'Short link', 'Leads to', 'Used on', 'Campaign', 'QR for print', 'QR for screens']];
-    const files: ZipEntry[] = [];
-    for (const l of chosen) {
-      const svg = await qrSvg(`/api/links/${l.id}/qr`);
-      files.push({ name: `qr/${l.slug}.svg`, data: svg });
-      files.push({ name: `qr/${l.slug}.png`, data: new Uint8Array(await (await qrPng(svg)).arrayBuffer()) });
-      rows.push([
-        l.label || l.slug,
-        l.url,
-        l.destination,
-        l.channel ? channelName(l.channel) : '',
-        l.campaign?.name || '',
-        `qr/${l.slug}.svg`,
-        `qr/${l.slug}.png`,
-      ]);
-    }
-    // The mark at the start tells a spreadsheet the sheet is UTF-8.
-    const sheet = '\ufeff' + rows.map((r) => r.map(cell).join(',')).join('\r\n') + '\r\n';
-    saveAs(zip([{ name: 'links.csv', data: sheet }, ...files]), `links-${new Date().toISOString().slice(0, 10)}.zip`);
-    notify(`${chosen.length === 1 ? '1 link' : `${chosen.length} links`} exported with ${chosen.length === 1 ? 'its QR code' : 'their QR codes'}.`);
   };
 
   return (
@@ -185,15 +161,16 @@ export function Links({ campaignId, postId }: { campaignId?: string; postId?: st
             className="small"
             type="button"
             disabled={!chosen.length}
-            onClick={(e) => guard(e.currentTarget, exportChosen)}
+            onClick={() => setSheet(true)}
           >
-            <Icon name="download" /> {chosen.length ? `Export ${chosen.length} selected` : 'Export selected'}
+            <Icon name="print" /> {chosen.length ? `Export ${chosen.length} selected` : 'Export selected'}
           </button>
           <span className="meta">
-            tick links to hand them over as one zip: a sheet of the addresses, and each QR code as SVG and PNG
+            tick links to see them on one sheet with their QR codes, to print or hand over
           </span>
         </div>
       )}
+      {sheet && chosen.length > 0 && <LinksSheet links={chosen} onClose={closeSheet} />}
       {links && links.length > 0 && (
         <div className="scroll">
           <table className="links">

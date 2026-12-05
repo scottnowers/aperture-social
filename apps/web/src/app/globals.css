@@ -390,3 +390,25 @@ table.links .tick input { width: 18px; height: 18px; margin: 0; padding: 0; disp
 .qr img { display: block; background: #fff; padding: 6px; border: 1px solid var(--border); margin-bottom: 8px; }
 table.mini { width: auto; }
 table.mini td { padding: 2px 12px 2px 0; border: 0; font-size: 12px; }
+
+/* Chosen links with their QR codes, shown over the page and printable on their own. */
+.handoff { position: fixed; inset: 0; z-index: 50; background: rgba(13, 13, 13, .55); overflow: auto; padding: 24px 16px; }
+.handoff .sheet { background: var(--surface); color: var(--text); border: 1px solid var(--border); border-radius: 2px;
+  max-width: 920px; margin: 0 auto; padding: 24px; }
+.handoff .codes { display: grid; grid-template-columns: repeat(auto-fill, minmax(340px, 1fr)); gap: 16px; }
+.handoff .code { display: flex; gap: 16px; align-items: flex-start; border: 1px solid var(--border); padding: 12px;
+  break-inside: avoid; min-width: 0; }
+.handoff .code img { flex: none; background: #fff; }
+.handoff .code > div { min-width: 0; overflow-wrap: anywhere; }
+.handoff .code .leads { margin-top: 4px; }
+.handoff .files { margin-top: 12px; }
+@media print {
+  body:has(> .handoff) > :not(.handoff) { display: none !important; }
+  body:has(> .handoff) { background: #fff; }
+  .handoff { position: static; background: none; padding: 0; overflow: visible; }
+  .handoff .sheet { border: 0; padding: 0; max-width: none; background: #fff; color: #000; }
+  .handoff .sheet .meta, .handoff .sheet .handle { color: #000; }
+  .handoff .code { border-color: #999; }
+  .handoff .codes { grid-template-columns: repeat(2, 1fr); }
+  .handoff .noprint { display: none; }
+}
